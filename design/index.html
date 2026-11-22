@@ -1,0 +1,319 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Grain design system</title>
+<!-- One-page overview of design/. Colours and contrast are read live from tokens.css, so this page never needs editing when a token value changes. Open it straight from disk; nothing loads from the network. -->
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="../src/components.css">
+<style>
+/* Bundled fonts from the app's npm packages (run npm install once); the token stacks fall back to system fonts without them. */
+@font-face { font-family: "Inter"; font-weight: 100 900; src: url("../node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2") format("woff2"); }
+@font-face { font-family: "Newsreader"; font-weight: 200 800; src: url("../node_modules/@fontsource-variable/newsreader/files/newsreader-latin-wght-normal.woff2") format("woff2"); }
+@font-face { font-family: "Newsreader"; font-style: italic; font-weight: 200 800; src: url("../node_modules/@fontsource-variable/newsreader/files/newsreader-latin-wght-italic.woff2") format("woff2"); }
+@font-face { font-family: "JetBrains Mono"; font-weight: 100 800; src: url("../node_modules/@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2") format("woff2"); }
+
+body { margin: 0; background: var(--paper); color: var(--ink); font-family: var(--font-sans); -webkit-font-smoothing: antialiased; }
+.page { max-width: 1080px; margin: 0 auto; padding: var(--space-12) var(--space-8); }
+header { display: flex; align-items: center; gap: var(--space-4); flex-wrap: wrap; }
+header .mark { width: 56px; color: var(--ink); }
+header h1 { margin: 0; }
+header .themes { margin-left: auto; display: flex; gap: var(--space-2); }
+header .themes [aria-pressed="true"] { background: var(--paper-sunken); color: var(--ink); border-color: var(--line-strong); }
+.lede { color: var(--ink-muted); max-width: 640px; margin: var(--space-4) 0 0; font: 400 16px/26px var(--font-serif); }
+section { margin-top: var(--space-12); padding-top: var(--space-8); border-top: 1px solid var(--line); }
+section > h2 { margin: 0 0 var(--space-2); }
+section > .caption { color: var(--ink-muted); margin: 0 0 var(--space-6); max-width: 680px; }
+.grid { display: grid; gap: var(--space-4); }
+.g3 { grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
+.g4 { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
+.card { background: var(--paper-raised); border: 1px solid var(--line); border-radius: var(--radius-lg); padding: var(--space-4); }
+.card h3 { margin: 0 0 var(--space-2); }
+.card p { margin: 0; color: var(--ink-muted); }
+.eyebrow { color: var(--ink-muted); margin: var(--space-6) 0 var(--space-3); }
+.eyebrow:first-of-type { margin-top: 0; }
+
+/* Colour swatches */
+.sw { background: var(--paper-raised); border: 1px solid var(--line); border-radius: var(--radius-md); overflow: hidden; }
+.sw__chip { height: 64px; border-bottom: 1px solid var(--line); display: flex; align-items: flex-end; justify-content: flex-end; padding: var(--space-2); }
+.sw__body { padding: var(--space-3); display: grid; gap: 2px; }
+.sw__name { font: 500 13px/18px var(--font-mono); color: var(--ink); }
+.sw__hex { color: var(--ink-muted); }
+.sw__use { color: var(--ink-muted); }
+.ratio { font: 500 11px/16px var(--font-mono); padding: 1px 6px; border-radius: var(--radius-sm); background: var(--paper-raised); color: var(--ink); border: 1px solid var(--line); }
+
+table { width: 100%; border-collapse: collapse; }
+th, td { text-align: left; padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--line); vertical-align: middle; }
+th { color: var(--ink-muted); }
+.pair { display: inline-block; padding: 2px 10px; border-radius: var(--radius-sm); border: 1px solid var(--line); }
+
+/* Type */
+.type-row { display: grid; grid-template-columns: 180px 1fr; gap: var(--space-4); align-items: baseline; padding: var(--space-3) 0; border-bottom: 1px solid var(--line); }
+.type-row .meta { color: var(--ink-muted); }
+.type-row .meta b { display: block; color: var(--ink); font: 500 13px/18px var(--font-mono); }
+.families { margin-bottom: var(--space-6); }
+.families .card .big { font-size: 34px; line-height: 40px; color: var(--ink); margin-bottom: var(--space-2); }
+
+/* Spacing, radius, depth */
+.space-row { display: flex; align-items: center; gap: var(--space-3); padding: 6px 0; }
+.space-row .bar { height: 12px; background: var(--malt); border-radius: var(--radius-pill); }
+.space-row .timestamp { width: 72px; color: var(--ink-muted); }
+.radius-box { height: 72px; background: var(--paper-sunken); border: 1px solid var(--line-strong); margin-bottom: var(--space-2); }
+
+/* Components */
+.demo { background: var(--paper-raised); border: 1px solid var(--line); border-radius: var(--radius-lg); padding: var(--space-6); }
+.row { display: flex; flex-wrap: wrap; gap: var(--space-3); align-items: center; }
+
+/* Icons */
+.icon { display: flex; align-items: center; gap: var(--space-3); }
+.icon svg { width: 20px; height: 20px; color: var(--ink-muted); flex: none; }
+
+/* Logo */
+.logo-tile { display: flex; align-items: center; justify-content: center; height: 120px; border-radius: var(--radius-md); border: 1px solid var(--line); margin-bottom: var(--space-2); }
+.logo-tile img { max-height: 72px; max-width: 80%; }
+.on-ink { background: var(--ink); }
+.marks { display: flex; align-items: flex-end; gap: var(--space-6); color: var(--ink); }
+
+/* Voice */
+.voice td:first-child { color: var(--clay); text-decoration: line-through; text-decoration-color: var(--clay); }
+.voice td:last-child { color: var(--ink); }
+</style>
+</head>
+<body>
+<div class="page">
+
+<header>
+  <svg class="mark" viewBox="3.13 22 123.05 82.53" fill="none" stroke-width="10.5" stroke-linecap="round" aria-hidden="true" id="mark"></svg>
+  <div>
+    <h1 class="display">Grain</h1>
+    <div class="caption" style="color:var(--ink-muted)">Design system · tokens, type, components and voice</div>
+  </div>
+  <div class="themes" role="group" aria-label="Theme">
+    <button class="gr-btn gr-btn--ghost gr-btn--sm" data-theme-set="light" aria-pressed="false">Light</button>
+    <button class="gr-btn gr-btn--ghost gr-btn--sm" data-theme-set="dark" aria-pressed="false">Dark</button>
+    <button class="gr-btn gr-btn--ghost gr-btn--sm" data-theme-set="" aria-pressed="true">System</button>
+  </div>
+</header>
+<p class="lede">A private notepad for meetings that runs on your Mac. The look is soft clay, warm cocoa and butter yellow: light and calm, never harsh. Nothing is pure white or pure black.</p>
+
+<section>
+  <h2 class="title">Principles</h2>
+  <p class="caption">Every decision below comes back to one of these.</p>
+  <div class="grid g3">
+    <div class="card"><h3 class="heading">It stays on your Mac</h3><p class="body">The brand feels like paper on a desk, not a server. Warm, physical, quiet.</p></div>
+    <div class="card"><h3 class="heading">Every claim has a source</h3><p class="body">Citations are a first-class visual element, not a footnote. Yellow marks the cited moment.</p></div>
+    <div class="card"><h3 class="heading">Two voices, kept apart</h3><p class="body">Me and Them always look different, and your own notes are never overwritten.</p></div>
+  </div>
+</section>
+
+<section>
+  <h2 class="title">Colour</h2>
+  <p class="caption">Values are read live from <span class="timestamp">tokens.css</span>; switch the theme above to see dark. The ratio on each chip is its contrast against <span class="timestamp">paper</span>.</p>
+  <div id="swatches"></div>
+  <h3 class="heading" style="margin:var(--space-8) 0 var(--space-3)">Text pairs</h3>
+  <p class="caption" style="color:var(--ink-muted);margin:0 0 var(--space-3)">Body text needs 4.5:1 (WCAG AA); control borders and icons need 3:1.</p>
+  <table id="pairs"><thead><tr><th class="label">Sample</th><th class="label">Pair</th><th class="label">Ratio</th><th class="label">Needs</th></tr></thead><tbody></tbody></table>
+  <div class="grid g3" style="margin-top:var(--space-6)">
+    <div class="card"><h3 class="heading">Spend yellow sparingly</h3><p class="body">Only the cited moment, citation chips, the live waveform and the one Enhance action. Most of a screen is paper and ink.</p></div>
+    <div class="card"><h3 class="heading">Yellow is a fill, never text</h3><p class="body">On a light ground it can't be read. When the accent must be text, use <span class="timestamp">malt-ink</span>. On a yellow fill, text is <span class="timestamp">on-malt</span>.</p></div>
+    <div class="card"><h3 class="heading">Colour never works alone</h3><p class="body">Trust states pair <span class="timestamp">sprout</span> or <span class="timestamp">clay</span> with a word and an icon. <span class="timestamp">rec</span> is only the recording dot.</p></div>
+  </div>
+</section>
+
+<section>
+  <h2 class="title">Type</h2>
+  <p class="caption">Sans for what you typed or what was said, serif for what Grain wrote, mono for where it came from.</p>
+  <div class="grid g3 families">
+    <div class="card"><div class="big" style="font-family:var(--font-sans)">Inter</div><p class="body">Interface, transcript and your own notes.</p></div>
+    <div class="card"><div class="big" style="font-family:var(--font-serif)">Newsreader</div><p class="body">Enhanced notes and titles: what Grain wrote.</p></div>
+    <div class="card"><div class="big" style="font-family:var(--font-mono);font-size:28px">JetBrains Mono</div><p class="body">Timestamps, citations, timers, sizes.</p></div>
+  </div>
+  <div id="type"></div>
+</section>
+
+<section>
+  <h2 class="title">Space, shape and depth</h2>
+  <p class="caption">A 4px grid. Borders, not shadows: <span class="timestamp">shadow-raised</span> is only for things that float above the window.</p>
+  <div class="grid g3">
+    <div><div class="label eyebrow">Spacing</div><div id="space"></div></div>
+    <div><div class="label eyebrow">Radius</div><div class="grid" style="grid-template-columns:1fr 1fr;gap:var(--space-3)" id="radius"></div></div>
+    <div><div class="label eyebrow">Depth</div>
+      <div class="card" style="margin-bottom:var(--space-4)"><h3 class="heading">Card on paper</h3><p class="caption">A <span class="timestamp">line</span> hairline, no shadow.</p></div>
+      <div class="card" style="box-shadow:var(--shadow-raised);border-color:var(--line)"><h3 class="heading">Floating</h3><p class="caption">Menus, dialogs, toasts, the dock: <span class="timestamp">shadow-raised</span>.</p></div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2 class="title">Components</h2>
+  <p class="caption">CSS-only <span class="timestamp">gr-</span> classes in <span class="timestamp">components/bundle.css</span>, wrapped for the app in <span class="timestamp">src/components/ui.tsx</span>. Guidelines live in each <span class="timestamp">components/*/README.md</span>.</p>
+
+  <div class="label eyebrow">Button</div>
+  <div class="demo row">
+    <button class="gr-btn gr-btn--primary">Start recording</button>
+    <button class="gr-btn gr-btn--accent"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M4.5 17.5l1.5-3M8 18.5l3-7M12 18l3.5-8.5M15.8 15.5l2.7-6.3M19 12.5l1.4-3.2"/></svg>Enhance notes</button>
+    <button class="gr-btn gr-btn--secondary">Export</button>
+    <button class="gr-btn gr-btn--ghost">Ask Grain</button>
+    <button class="gr-btn gr-btn--danger">Delete meeting</button>
+    <button class="gr-btn gr-btn--secondary gr-btn--sm">Markdown</button>
+    <button class="gr-btn gr-btn--primary" disabled>Downloading model…</button>
+  </div>
+
+  <div class="grid g3" style="margin-top:var(--space-6)">
+    <div>
+      <div class="label eyebrow">Citation chip</div>
+      <div class="demo">
+        <p class="note-body" style="margin:0 0 var(--space-3)">Agreed to hold list price and offer a 12-month price lock instead <button class="gr-cite">1 <span class="gr-cite__time">14:32</span></button>.</p>
+        <p class="note-body" style="margin:0">Legal review is the main blocker for signing this quarter <button class="gr-cite">2</button> <button class="gr-cite">3</button>.</p>
+      </div>
+    </div>
+    <div>
+      <div class="label eyebrow">Speaker label and transcript line</div>
+      <div class="demo">
+        <div class="gr-line"><div class="gr-line__meta"><span class="gr-speaker gr-speaker--them">Them</span><span class="gr-line__time">14:31</span></div><div>Our board won't approve another increase this year.</div></div>
+        <div class="gr-line gr-line--cited"><div class="gr-line__meta"><span class="gr-speaker gr-speaker--me">Me</span><span class="gr-line__time">14:32</span></div><div>Then let's hold list price and lock it for twelve months.</div></div>
+        <div class="gr-line"><div class="gr-line__meta"><span class="gr-speaker gr-speaker--them">Them</span><span class="gr-line__time">14:33</span></div><div>Priya can send the revised SOW by Friday.</div></div>
+      </div>
+    </div>
+    <div>
+      <div class="label eyebrow">Verify badge</div>
+      <div class="demo row">
+        <span class="gr-verify gr-verify--found"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg>Found in transcript</span>
+        <span class="gr-verify gr-verify--missing"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M10.1 2.18a9.9 9.9 0 0 1 3.8 0M17.6 3.71a10 10 0 0 1 2.7 2.7M21.82 10.1a9.9 9.9 0 0 1 0 3.8M20.29 17.6a10 10 0 0 1-2.7 2.7M13.9 21.82a9.9 9.9 0 0 1-3.8 0M6.4 20.29a10 10 0 0 1-2.7-2.7M2.18 13.9a9.9 9.9 0 0 1 0-3.8M3.71 6.4a10 10 0 0 1 2.7-2.7"/></svg>Not found in transcript</span>
+        <span class="gr-verify gr-verify--local"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>On this Mac · offline</span>
+      </div>
+      <div class="label eyebrow">Recording pill</div>
+      <div class="demo row">
+        <div class="gr-rec"><span class="gr-rec__dot"></span>Recording<span class="gr-rec__time">23:41</span><span class="gr-rec__wave"><i style="height:6px"></i><i style="height:11px"></i><i style="height:15px"></i><i class="on" style="height:19px"></i><i style="height:14px"></i><i style="height:10px"></i><i style="height:6px"></i></span><button class="gr-rec__stop" aria-label="Stop recording"></button></div>
+        <div class="gr-rec gr-rec--paused"><span class="gr-rec__dot"></span>Paused<span class="gr-rec__time">23:41</span><button class="gr-rec__stop" aria-label="Stop recording"></button></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="label eyebrow">Action item</div>
+  <div class="demo">
+    <div class="gr-action"><input type="checkbox" class="gr-action__check" aria-label="Done"><div><div class="gr-action__text">Send the revised SOW with the 12-month price lock</div><div class="gr-action__meta"><span class="gr-action__owner">Priya</span>· by Friday <button class="gr-cite">3 <span class="gr-cite__time">14:33</span></button><span class="gr-verify gr-verify--found"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg>Found</span></div></div></div>
+    <div class="gr-action"><input type="checkbox" class="gr-action__check" aria-label="Done" checked><div><div class="gr-action__text">Share last year's renewal terms with legal</div><div class="gr-action__meta"><span class="gr-action__owner">Me</span><button class="gr-cite">5 <span class="gr-cite__time">22:10</span></button></div></div></div>
+    <div class="gr-action"><input type="checkbox" class="gr-action__check" aria-label="Done"><div><div class="gr-action__text">Book a follow-up with their CFO</div><div class="gr-action__meta"><span class="gr-action__struck">Marcus · by Monday</span><span class="gr-verify gr-verify--missing"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M10.1 2.18a9.9 9.9 0 0 1 3.8 0M17.6 3.71a10 10 0 0 1 2.7 2.7M21.82 10.1a9.9 9.9 0 0 1 0 3.8M20.29 17.6a10 10 0 0 1-2.7 2.7M13.9 21.82a9.9 9.9 0 0 1-3.8 0M6.4 20.29a10 10 0 0 1-2.7-2.7M2.18 13.9a9.9 9.9 0 0 1 0-3.8M3.71 6.4a10 10 0 0 1 2.7-2.7"/></svg>Owner and date not found in transcript</span></div></div></div>
+  </div>
+</section>
+
+<section>
+  <h2 class="title">Icons</h2>
+  <p class="caption">Lucide at 1.75 stroke, 16 or 20px, in <span class="timestamp">ink-muted</span> with <span class="timestamp">ink</span> on hover. Never Sparkles or emoji: Enhance uses the mark.</p>
+  <div class="grid g4">
+    <div class="card icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/></svg><div><div class="body-strong">Mic</div><div class="caption" style="color:var(--ink-muted)">Me</div></div></div>
+    <div class="card icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M2 10v3M6 6v11M10 3v18M14 8v7M18 5v13M22 10v3"/></svg><div><div class="body-strong">AudioLines</div><div class="caption" style="color:var(--ink-muted)">Them</div></div></div>
+    <div class="card icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg><div><div class="body-strong">CircleCheck</div><div class="caption" style="color:var(--ink-muted)">Verified</div></div></div>
+    <div class="card icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><path d="M10.1 2.18a9.9 9.9 0 0 1 3.8 0M17.6 3.71a10 10 0 0 1 2.7 2.7M21.82 10.1a9.9 9.9 0 0 1 0 3.8M20.29 17.6a10 10 0 0 1-2.7 2.7M13.9 21.82a9.9 9.9 0 0 1-3.8 0M6.4 20.29a10 10 0 0 1-2.7-2.7M2.18 13.9a9.9 9.9 0 0 1 0-3.8M3.71 6.4a10 10 0 0 1 2.7-2.7"/></svg><div><div class="body-strong">CircleDashed</div><div class="caption" style="color:var(--ink-muted)">Not found</div></div></div>
+    <div class="card icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg><div><div class="body-strong">Lock</div><div class="caption" style="color:var(--ink-muted)">On this Mac</div></div></div>
+  </div>
+</section>
+
+<section>
+  <h2 class="title">Logo</h2>
+  <p class="caption">A grain kernel drawn with seven waveform bars, tilted 26°. The centre bar is the cited moment, the only coloured bar. Use the files in <span class="timestamp">assets/</span>; never redraw or retype them.</p>
+  <div class="label eyebrow">The mark from tokens, at 64, 32 and 16px</div>
+  <div class="demo marks" id="marks"></div>
+  <div class="label eyebrow">Asset files</div>
+  <div class="grid g3">
+    <div><div class="logo-tile" style="background:var(--paper)"><img src="assets/Logos/grain-lockup.svg" alt="Grain lockup"></div><div class="caption timestamp">grain-lockup.svg</div></div>
+    <div><div class="logo-tile on-ink"><img src="assets/Logos/grain-lockup-reverse.svg" alt="Grain lockup, reverse"></div><div class="caption timestamp">grain-lockup-reverse.svg</div></div>
+    <div><div class="logo-tile" style="background:var(--paper-sunken)"><img src="assets/Icon/grain-app-icon.svg" alt="Grain app icon"></div><div class="caption timestamp">grain-app-icon.svg</div></div>
+  </div>
+  <p class="caption" style="color:var(--clay);margin-top:var(--space-3)">The asset files still carry the old amber centre bar. Re-export them in <span class="timestamp">malt</span> to match the palette.</p>
+</section>
+
+<section>
+  <h2 class="title">Voice</h2>
+  <p class="caption">Calm, exact and honest about uncertainty. Sentence case, no exclamation marks, no "powered by AI". Say where things happened.</p>
+  <table class="voice body">
+    <thead><tr><th class="label">Instead of</th><th class="label">Write</th></tr></thead>
+    <tbody>
+      <tr><td>Generate AI summary</td><td>Enhance notes</td></tr>
+      <tr><td>Your data is safe with us</td><td>Stored on this Mac only</td></tr>
+      <tr><td>Something went wrong!</td><td>Couldn't load Parakeet v3. The model file is missing. Re-download it?</td></tr>
+      <tr><td>AI couldn't determine the owner</td><td>Not found in transcript</td></tr>
+      <tr><td>Speaker 2</td><td>Them</td></tr>
+    </tbody>
+  </table>
+</section>
+
+</div>
+<script>
+// Everything below reads tokens.css at runtime, so the page follows any token change.
+const root = document.documentElement;
+const v = (name) => getComputedStyle(root).getPropertyValue("--" + name).trim();
+
+const groups = [
+  ["Surfaces", [["paper", "App background"], ["paper-raised", "Cards, sheet, popovers. The lightest surface"], ["paper-sunken", "Sidebar, wells, inputs at rest"], ["line", "Hairline dividers"], ["line-strong", "Control borders (3:1)"]]],
+  ["Text", [["ink", "Primary text, primary button"], ["ink-muted", "Secondary text, metadata"], ["ink-subtle", "Icons and large labels only"]]],
+  ["Accent", [["malt", "The cited moment, Enhance, waveform. Fill only"], ["malt-ink", "Accent as text: links, citations, Them"], ["malt-tint", "Citation chips, cited line, selection"], ["on-malt", "Text on a malt fill"]]],
+  ["Trust and recording", [["sprout", "Verified, on this Mac"], ["sprout-tint", "Verified badge ground"], ["clay", "Not found, destructive, errors"], ["clay-tint", "Flagged item ground"], ["rec", "The recording dot only"]]],
+];
+
+const rgb = (css) => { const p = document.createElement("i"); p.style.color = css; document.body.append(p); const m = getComputedStyle(p).color.match(/[\d.]+/g).map(Number); p.remove(); return m; };
+const lum = ([r, g, b]) => [r, g, b].map((x) => { x /= 255; return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; }).reduce((a, x, i) => a + x * [0.2126, 0.7152, 0.0722][i], 0);
+const contrast = (a, b) => { const [x, y] = [lum(rgb(a)), lum(rgb(b))].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+const hex = (css) => "#" + rgb(css).slice(0, 3).map((n) => n.toString(16).padStart(2, "0")).join("").toUpperCase();
+
+const pairs = [
+  ["ink", "paper", 4.5], ["ink", "paper-raised", 4.5], ["ink-muted", "paper", 4.5], ["ink-muted", "paper-sunken", 4.5],
+  ["malt-ink", "paper", 4.5], ["malt-ink", "malt-tint", 4.5], ["on-malt", "malt", 4.5],
+  ["sprout", "paper", 4.5], ["sprout", "sprout-tint", 4.5], ["clay", "paper", 4.5], ["clay", "clay-tint", 4.5],
+  ["line-strong", "paper", 3], ["ink-subtle", "paper", 3],
+];
+
+const types = [
+  ["display", "Newsreader 48/52", "Your meetings, kept on your Mac."], ["title", "Newsreader 28/34", "Q4 pricing sync with Ardent"],
+  ["note-heading", "Newsreader 19/26", "Decisions"], ["note-body", "Newsreader 16/26", "Agreed to hold list price and offer a 12-month lock instead."],
+  ["heading", "Inter 17/24", "Model manager"], ["body", "Inter 14/21", "Transcribing on this Mac with Parakeet v3."],
+  ["body-strong", "Inter 14/21 medium", "Enhance notes"], ["label", "Inter 12/16 caps", "Them"],
+  ["caption", "Inter 12/16", "Found in transcript · 3 sources"], ["timestamp", "JetBrains Mono 12/16", "14:32"],
+];
+
+const bars = [[12.38, 83.64, 18.06, 95.28], [22.91, 63.39, 38.06, 94.46], [36.17, 48.77, 56.29, 90.01], [51.62, 38.61, 73.32, 83.1], [69.13, 32.69, 89.25, 73.94], [88.82, 31.25, 103.97, 62.31], [111.25, 35.41, 116.93, 47.06]];
+const markLines = bars.map(([a, b, c, d], i) => `<line x1="${a}" y1="${b}" x2="${c}" y2="${d}" stroke="${i === 3 ? "var(--malt)" : "currentColor"}"/>`).join("");
+
+function render() {
+  document.getElementById("swatches").innerHTML = groups.map(([g, toks]) => `
+    <div class="label eyebrow">${g}</div>
+    <div class="grid g4">${toks.map(([t, use]) => `
+      <div class="sw"><div class="sw__chip" style="background:var(--${t})"><span class="ratio">${contrast(v(t), v("paper")).toFixed(1)}:1</span></div>
+      <div class="sw__body"><span class="sw__name">${t}</span><span class="timestamp sw__hex">${hex(v(t))}</span><span class="caption sw__use">${use}</span></div></div>`).join("")}
+    </div>`).join("");
+
+  document.querySelector("#pairs tbody").innerHTML = pairs.map(([fg, bg, need]) => {
+    const r = contrast(v(fg), v(bg)), ok = r >= need;
+    return `<tr><td><span class="pair body-strong" style="color:var(--${fg});background:var(--${bg})">Aa · 14:32</span></td>
+      <td class="timestamp">${fg} on ${bg}</td><td class="timestamp">${r.toFixed(1)}:1</td>
+      <td><span class="gr-verify ${ok ? "gr-verify--found" : "gr-verify--missing"}">${ok ? "Passes" : "Fails"} ${need}:1</span></td></tr>`;
+  }).join("");
+
+  document.getElementById("type").innerHTML = types.map(([cls, spec, sample]) =>
+    `<div class="type-row"><div class="caption meta"><b>${cls}</b>${spec}</div><div class="${cls}">${sample}</div></div>`).join("");
+
+  document.getElementById("space").innerHTML = [1, 2, 3, 4, 6, 8, 12].map((n) =>
+    `<div class="space-row"><span class="timestamp">space-${n}</span><span class="bar" style="width:var(--space-${n})"></span><span class="caption" style="color:var(--ink-muted)">${v("space-" + n)}</span></div>`).join("");
+
+  document.getElementById("radius").innerHTML = [["sm", "Chips, inputs"], ["md", "Buttons, rows"], ["lg", "Cards, sheet"], ["pill", "Recording pill, toggles"]].map(([r, use]) =>
+    `<div><div class="radius-box" style="border-radius:var(--radius-${r})"></div><div class="timestamp">radius-${r} · ${v("radius-" + r)}</div><div class="caption" style="color:var(--ink-muted)">${use}</div></div>`).join("");
+
+  document.getElementById("mark").innerHTML = markLines;
+  document.getElementById("marks").innerHTML = [64, 32, 16].map((w) =>
+    `<svg viewBox="3.13 22 123.05 82.53" width="${w}" fill="none" stroke-width="10.5" stroke-linecap="round" aria-hidden="true">${markLines}</svg>`).join("");
+}
+
+document.querySelectorAll("[data-theme-set]").forEach((b) => b.addEventListener("click", () => {
+  const t = b.dataset.themeSet;
+  if (t) root.dataset.theme = t; else delete root.dataset.theme;
+  document.querySelectorAll("[data-theme-set]").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+  render();
+}));
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", render);
+document.fonts.ready.then(render);
+render();
+</script>
+</body>
+</html>
