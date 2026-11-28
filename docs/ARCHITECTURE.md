@@ -2,7 +2,7 @@
 
 Reference map of Grain for humans and AI agents. Read this before changing anything across module boundaries. When code and this doc disagree, the code wins; fix the doc in the same change.
 
-Grain is a private, on-device meeting notepad for macOS (Apple Silicon, macOS 14+). It records mic + system audio, transcribes locally, writes cited meeting notes with a local LLM, and answers questions over past meetings. Nothing leaves the Mac except model downloads the user starts.
+Grain is a private, on-device meeting notepad for macOS (Apple Silicon, macOS 14+). It records mic + system audio, transcribes locally, writes cited meeting notes with a local LLM, and answers questions over past meetings. Optional system-wide dictation uses the same speech model to paste text into the focused app. Grain's only outbound requests are model downloads the user starts.
 
 ## 1. System overview
 
@@ -13,8 +13,11 @@ flowchart LR
     Core["Rust core (grain_lib)<br/>Arc&lt;Core&gt; in Tauri state"]
     UI -- "invoke (src/lib/api.ts)" --> Core
     Core -- "events (emit)" --> UI
+    Core -- "dictation / dictation-level" --> Pill["dictation overlay<br/>event listeners only"]
   end
-  Tray["Menu bar tray<br/>● mm:ss, Stop, Open, Quit"] --- Core
+  Tray["Menu bar tray<br/>Open, Stop, Copy last dictation, Quit"] --- Core
+  Shortcut["macOS shortcut (handy-keys)"] -- "press / release / Esc" --> Core
+  Core -- "local pasteboard + ⌘V" --> Target["Focused macOS app"]
   Core -- "spawn; stdin: pause/resume/stop/mic uid<br/>stdout: JSON events" --> Cap["grain-capture<br/>(Swift sidecar)"]
   Cap -- "AVCaptureSession" --> Mic[(Microphone)]
   Cap -- "ScreenCaptureKit" --> Sys[(System audio)]
@@ -33,7 +36,8 @@ Three OS processes at most during a meeting: the app (UI + Rust core + ASR threa
 
 | Path | What lives there |
 |---|---|
-| `src/main.tsx`, `src/App.tsx` | React entry, `Shell` (route switch, global shortcuts ⌘N ⌘K ⌘, ⌘[ ⌘J, theme attribute, onboarding gate) |
+| `src/main.tsx`, `src/App.tsx` | Window-label dispatch before mount. Main runs `Shell` (route switch, global shortcuts ⌘N ⌘K ⌘, ⌘[ ⌘J, theme attribute, onboarding gate) |
+| `src/components/DictationOverlay.tsx` | Event-only RecordingPill in a transparent 360 × 56 window. It follows the theme carried by the state event |
 | `src/lib/api.ts` | **The only IPC surface.** Typed wrappers for every Tauri command + `on(event, cb)` listener helper + shared TS types (`Meeting`, `Segment`, `Note`, `ActionItem`, `CatalogModel`, …) |
 | `src/lib/store.tsx` | `AppProvider` / `useApp()`: routing (`Route`), settings, meetings list, recording state, downloads, toasts, LLM status; subscribes to global events |
 | `src/lib/format.ts`, `dialogs.ts` | Formatting (`fmtTs`, `fmtBytes`, `fmtDuration`), native save/confirm dialogs |
@@ -43,6 +47,8 @@ Three OS processes at most during a meeting: the app (UI + Rust core + ASR threa
 | `src/styles.css`, `src/components.css`, `design/` | Design system (tokens, component CSS, assets). See `docs/DESIGN_SYSTEM.md` and root `CLAUDE.md` |
 | `src-tauri/src/lib.rs` | `Core`, `Paths`, every `#[tauri::command]`, tray, window-close behaviour, startup tasks |
 | `src-tauri/src/capture.rs` | Spawns/talks to `grain-capture`, live session, finalise, crash recovery, audio test, retention |
+| `src-tauri/src/dictation.rs` | Dictation gestures and lifecycle, mic-only capture, local ASR, cleanup, insertion and last result |
+| `src-tauri/src/dictation/macos.rs` | Shortcut registration, Accessibility, frontmost app and secure-input checks, pasteboard transaction, nonactivating overlay |
 | `src-tauri/src/audio.rs` | PCM I/O, silence gating, pause-based chunk cuts, pre-ASR echo suppression, post-ASR echo de-dup, WAV |
 | `src-tauri/src/asr.rs` | ASR engine thread, live loop, post-meeting (re)transcription, language-hint policy, sentence splitting |
 | `src-tauri/src/llm.rs` | `LlmManager`: llama-server lifecycle per role, chat (JSON-schema), streaming, tokenize, embeddings, idle stop |
@@ -73,10 +79,11 @@ Three OS processes at most during a meeting: the app (UI + Rust core + ASR threa
 | 8 | Local database | `db.rs` | Schema, migrations, queries, FTS index maintenance, vector storage |
 | 9 | Search and retrieval | `db.rs` (search), `chat.rs` | FTS5 + semantic + RRF fusion, date filters, Ask Grain RAG, semantic indexing |
 | 10 | Frontend | `src/` | Screens, design system, typed API (`api.ts`), app state (`store.tsx`) |
+| 11 | System-wide dictation | `dictation.rs`, `dictation/macos.rs` | Own the global shortcut, mic session, paste and overlay lifecycle |
 
 Swapping a model is a settings change (`asrModel`, `llmModel`, `embedModel`). The UI only sees catalogue metadata, so a new model needs a catalogue entry, not UI work.
 
-`Core` (in `lib.rs`) is the single shared object: `db`, `paths`, `emit` (event sink), `asr` (`AsrEngine`), `llm` (`LlmManager`), `downloads`, `capture` (`Mutex<Option<CaptureSession>>`, at most one recording), `on_recording` (tray updater), `found` (last local-model scan). Every command takes `State<Arc<Core>>`. `Emit` is an `Arc<dyn Fn(&str, Value)>` so the core also runs headless (tests, `examples/e2e.rs`).
+`Core` (in `lib.rs`) is the single shared object: `db`, `paths`, `emit` (event sink), `asr` (`AsrEngine`), `llm` (`LlmManager`), `downloads`, `capture` (`Mutex<Option<CaptureSession>>`, at most one meeting recording), `dictation` (dictation session and last result), `on_recording` (tray updater), `found` (last local-model scan). Every command takes `State<Arc<Core>>`. `Emit` is an `Arc<dyn Fn(&str, Value)>` so the core also runs headless (tests, `examples/e2e.rs`).
 
 ## 4. App lifecycle
 
@@ -89,7 +96,8 @@ sequenceDiagram
   Core->>Core: data root = $GRAIN_DATA_DIR or ~/Library/Application Support/computer.grain.app (dirs 0700)
   Core->>Core: open grain.db, migrate, seed default settings, models::reconcile
   Core->>Core: capture::recover: recording/paused/processing meetings → interrupted (setting recoveredMeetings)
-  Core->>Core: build tray menu (Open / Stop recording / Quit)
+  Core->>Core: sweep temporary dictation audio and register the saved shortcut if enabled and trusted
+  Core->>Core: build tray menu (Open / Stop recording / Copy last dictation / Quit)
   par background
     Core->>Core: rescan_local + adopt_found (verify + APFS-clone known models, never downloads)
   and every 60 s
@@ -97,7 +105,7 @@ sequenceDiagram
   end
   UI->>Core: bootstrap → settings, hardware, storage, active recording, e2e config
   UI->>UI: onboardingDone? Shell : Onboarding
-  Note over UI,Core: Window close while recording → hide, keep recording (tray shows ● mm:ss)
+  Note over UI,Core: Close main while recording or dictation is enabled → hide it, keep the tray and shortcut available
 ```
 
 Default settings seeded on first run: `transcriptionMode=live`, `captureSystem=true`, `languages=["en"]`, `asrLanguage=auto`, `keepAudio=true`, `defaultTemplate=general`.
@@ -106,7 +114,8 @@ Default settings seeded on first run: `transcriptionMode=live`, `captureSystem=t
 
 ```mermaid
 flowchart TD
-  main["main.tsx"] --> App["App → AppProvider (store.tsx)"]
+  main["main.tsx"] -->|main| App["App → AppProvider (store.tsx)"]
+  main -->|dictation| Overlay["DictationOverlay → RecordingPill"]
   App --> Shell
   Shell -->|"!settings.onboardingDone"| Onb["Onboarding<br/>(languages, permissions, audio test, model downloads)"]
   Shell --> Sidebar & SearchPalette & Toasts
@@ -141,6 +150,7 @@ All calls go through `src/lib/api.ts` → `invoke(command, args)`. Commands retu
 | Notes / transcript | `save_manual_note`, `save_enhanced_note`, `enhanced_version`, `update_segment`, `add_mark` |
 | Action items | `list_action_items`, `set_action_status` |
 | Capture | `capture_permissions`, `request_permission`, `list_devices`, `start_recording`, `pause_recording`, `resume_recording`, `stop_recording`, `switch_mic`, `audio_test` |
+| Dictation | `dictation_status`, `set_dictation`, `dictation_history`, `delete_dictation`, `clear_dictations`, `copy_dictation` |
 | AI | `transcribe_meeting`, `warm_models`, `enhance_notes`, `ask`, `list_threads`, `thread_messages`, `delete_thread`, `search`, `reindex_semantic` |
 | Models | `list_catalog`, `recommend`, `download_model`, `cancel_download`, `delete_model`, `import_model`, `rescan_local_models`, `use_found_model` |
 | Templates | `list_templates`, `save_template`, `delete_template` |
@@ -162,6 +172,12 @@ Backend → UI events (`emit` / `on`):
 | `local-models` | `lib.rs` | Scan count or `{adopted}` | `store.tsx` (refresh catalogue) |
 | `settings-changed` | `lib.rs` | Partial settings the backend changed (e.g. active model) | `store.tsx` |
 | `audio-test` | `capture.rs` | Live levels during the test | `SettingsPage`, `Onboarding` |
+| `dictation` | `dictation.rs` | `{state, theme}`. The theme is `light`, `dark` or null (follow macOS). States and copy are in [RecordingPill](../design/components/RecordingPill/README.md) | `DictationOverlay`, Settings history refresh on `inserted` and `held` |
+| `dictation-level` | `dictation.rs` | `{level}`, the helper's mic level on the meeting meter's scale | `DictationOverlay` |
+
+`set_dictation({enabled, shortcut?})` returns the actual binding and registration status, including any error. An unavailable Fn binding falls back to ⌥ Space. `dictation_status` also retries registration after an Accessibility grant. `capture_permissions` includes `accessibility` (`granted` or `not_granted`). Both `request_permission` and `open_privacy_settings` accept that kind.
+
+`dictation_history` returns the newest entries first as `{id, createdAt, text}` with millisecond timestamps. `delete_dictation` takes one ID and `clear_dictations` removes all rows. `copy_dictation` takes an ID for a saved entry or null for the in-memory last result.
 
 ## 7. Meeting lifecycle
 
@@ -181,6 +197,14 @@ stateDiagram-v2
   interrupted --> done: transcribe_meeting
   done --> done: transcribe_meeting (replaces transcript) / enhance_notes (new version)
 ```
+
+### Dictation lifecycle
+
+1. A shortcut press remembers the frontmost app, preloads the speech model and starts `grain-capture record` with the selected mic in a private temporary directory. A meeting recording blocks dictation. An active dictation also blocks starting a meeting or audio test.
+2. The helper's `started` event changes the pill from `starting` to `listening`. Release after a hold to transcribe. A tap under 300 ms locks hands-free capture until the next press. Esc cancels capture or pending transcription.
+3. On stop, Grain reads the PCM for local transcription and removes the temporary audio. The shared ASR engine uses the selected model and language settings. Grain removes fillers and skips insertion for silence.
+4. Grain checks the frontmost PID and secure input again before posting a single paste. If the destination changed or insertion is unsafe, the result stays in memory for **Copy last dictation**. With history enabled, the final text is also saved to SQLite, whether it was pasted or held.
+5. Rust shows and hides the always-on-top pill across Spaces without activating it. The window ignores pointer events. Its webview mounts without `AppProvider` and has only event listen/unlisten permissions. Rust owns the timers for error and recovery messages.
 
 ## 8. Audio processing flow
 
@@ -332,6 +356,11 @@ erDiagram
     text key PK
     json value
   }
+  dictations {
+    int id PK
+    int created_at
+    text text
+  }
   templates {
     text id PK
     text name
@@ -351,6 +380,8 @@ erDiagram
 ```
 
 There is also `search_index`, an FTS5 virtual table (trigram tokenizer) over titles, notes, segments and action items. It's maintained by the application on every write and removed with the meeting. All foreign keys use `ON DELETE CASCADE`, with `PRAGMA foreign_keys=ON` and WAL mode. Migrations are an ordered list in `db.rs`; each bumps `user_version` in a transaction. Add new migrations at the end, never edit old ones.
+
+Migration 3 adds the standalone `dictations` table for opt-in history. Each insertion keeps the newest 200 rows. Meeting search and Ask Grain exclude this table. Bulk data deletion clears it and truncates the WAL.
 
 ## 11. Model management
 
@@ -375,7 +406,7 @@ flowchart TD
 2. `.part` resume: the existing part is hashed and `Range: bytes=n-` sent; a 200 instead of 206 restarts the download.
 3. Catalogue: `catalog/asr.json` (Parakeet, Canary, Whisper, Qwen3-ASR, Voxtral, Granite, GigaAM, SenseVoice, Cohere, …) and `catalog/llm.json` (Qwen3 / Qwen3.5 instruct models + `qwen3-embedding-0.6b`; notes default Qwen3 4B Instruct on 12 GB+, Qwen3.5 2B below). `models::recommend(languages, ram)` picks defaults.
 
-Storage layout under the data root: `models/{asr|llm|embed}/{id}/{file}.gguf`, `recordings/{meeting}/{mic,system}.pcm`, `grain.db`. Directories are `0700`. Deletion paths go through `asr::checked_meeting_dir`, which rejects ids that would escape the meeting folder.
+Storage layout under the data root: `models/{asr|llm|embed}/{id}/{file}.gguf`, `recordings/{meeting}/{mic,system}.pcm`, temporary `dictation/{id}/mic.pcm`, `grain.db`. Directories are `0700`. Meeting deletion paths go through `asr::checked_meeting_dir`, which rejects ids that would escape the meeting folder.
 
 ## 12. Settings keys
 
@@ -385,6 +416,8 @@ Storage layout under the data root: `models/{asr|llm|embed}/{id}/{file}.gguf`, `
 | `languages` | both | Languages the user speaks (drives recommendations and ASR hints) |
 | `asrLanguage` | both | `auto` or a forced language |
 | `transcriptionMode` | both | `live` (chunked during meeting) or `after` |
+| `dictationEnabled`, `dictationShortcut` | both | System-wide shortcut enabled (default false) and binding (default `fn`, alternatives `option+space` and `control+option+space`). Set together via `set_dictation` |
+| `dictationHistory` | both | Save inserted text on this Mac (default false). Settings writes it via `set_setting` |
 | `captureSystem`, `micDevice` | UI | Record system audio; chosen mic uid |
 | `keepAudio` | both | Keep PCM after transcription |
 | `defaultTemplate` | both | Notes template id |
@@ -398,7 +431,7 @@ Storage layout under the data root: `models/{asr|llm|embed}/{id}/{file}.gguf`, `
 - **Network:** the webview CSP allows only `ipc:` and `http://ipc.localhost`; fonts and assets are bundled. The only outbound traffic is Hugging Face downloads the user starts (`reqwest`, rustls). `scripts/offline.sh` runs Grain under a sandbox that denies non-loopback network to prove offline operation.
 - **llama-server:** loopback only, random port, random per-launch API key in a 0600 file (not in `ps`), `--offline`, web UI not built (`build-llama-server.sh` deletes `tools/ui`, pins the llama.cpp commit, and fails on non-system dylibs).
 - **Files:** data dirs `0700`; meeting deletion path-checked; unverified local models are adopted silently only when owned by the current user (`/Users/Shared` is writable by other accounts).
-- **Permissions:** mic (AVCapture) and Screen Recording (ScreenCaptureKit, for system audio) are requested by the helper; `Info.plist` / `Entitlements.plist` declare them.
+- **Permissions:** the helper requests mic (AVCapture) and Screen Recording (ScreenCaptureKit, for system audio). Enabling dictation requests Accessibility for the global shortcut and paste.
 - See `docs/PRIVACY.md` for the user-facing statement.
 
 ## 14. Build, test and release
@@ -431,6 +464,9 @@ flowchart LR
 | New setting | Default in `Core::new` if the backend needs one, read via `db.get_setting`/`setting_bool`; UI via `setSetting`; add to §12 |
 | New ASR / LLM model | Entry in `catalog/asr.json` or `catalog/llm.json` (repo, revision, file, size, sha256, ctx, languages); no UI work |
 | Capture behaviour | `main.swift` (rebuild with `scripts/build-capture.sh`) and `capture.rs` for event handling |
+| Dictation gestures, transcription or history | `dictation.rs`, `asr.rs`, `db.rs` and the commands in `lib.rs` |
+| Dictation shortcut, paste or overlay window behaviour | `dictation/macos.rs`, `tauri.conf.json`, `capabilities/dictation.json` |
+| Dictation pill or settings | `DictationOverlay.tsx`, RecordingPill guidelines, `SettingsPage.tsx`, typed events and commands in `api.ts` |
 | Chunking, silence, echo | `audio.rs` (has unit tests on synthetic tones) |
 | Notes prompt / schema / verification | `notes.rs` (`final_schema`, `map_schema`, `system_prompt`, `verify`) |
 | Ask Grain retrieval | `chat.rs` (`retrieve`, `fuse`, `date_range`) and `db.rs` search |
@@ -450,6 +486,6 @@ flowchart LR
 | Trigram FTS5 + LIKE fallback | unicode61 | Substring search works for CJK; terms under 3 characters fall back to a scan |
 | Brute-force cosine over SQLite blobs | sqlite-vec, HNSW | Zero dependencies; fine for thousands of chunks |
 | In-process ASR thread | Handy's worker process | Simpler. A native abort would close the window, but capture continues in its own process and audio is recovered on relaunch |
-| Context-only state + in-memory routes | Redux, React Router | Seven screens, one window; no URLs to deep-link |
+| Context-only state + in-memory routes | Redux, React Router | Navigation lives in the main window. The separate pill renders only event state |
 
 Related docs: `KNOWN_LIMITATIONS.md`, `MODEL_COMPATIBILITY.md`, `PRIVACY.md`, `TEST_PLAN.md`, `DESIGN_SYSTEM.md`, `SCREEN_INVENTORY.md`.

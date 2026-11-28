@@ -5,6 +5,7 @@
 //! `interrupted` and its audio can still be transcribed.
 
 use crate::{asr, audio, Core};
+use crate::dictation::{Activity, Reservation};
 use anyhow::{anyhow, bail, Result};
 use serde_json::{json, Value};
 use std::path::PathBuf;
@@ -17,6 +18,7 @@ pub struct CaptureSession {
     pub meeting_id: String,
     stdin: ChildStdin,
     stop_live: tokio::sync::watch::Sender<bool>,
+    _microphone: Reservation,
 }
 
 /// Locate a bundled sidecar: next to the executable (bundled app / tauri dev), or in
@@ -41,15 +43,25 @@ async fn helper_json(args: &[&str]) -> Result<Value> {
 }
 
 pub async fn permissions() -> Result<Value> {
-    helper_json(&["permissions"]).await
+    Ok(with_accessibility(helper_json(&["permissions"]).await?))
 }
 
 pub async fn request_permission(kind: &str) -> Result<Value> {
-    match kind {
-        "mic" => helper_json(&["request-mic"]).await,
-        "screen" => helper_json(&["request-screen"]).await,
+    let command = match kind {
+        "mic" => "request-mic",
+        "screen" => "request-screen",
+        "accessibility" => {
+            crate::dictation::macos::accessibility_trusted(true);
+            "permissions"
+        }
         _ => bail!("unknown permission {kind}"),
-    }
+    };
+    Ok(with_accessibility(helper_json(&[command]).await?))
+}
+
+fn with_accessibility(mut permissions: Value) -> Value {
+    permissions["accessibility"] = json!(if crate::dictation::macos::accessibility_trusted(false) { "granted" } else { "not_granted" });
+    permissions
 }
 
 pub async fn devices() -> Result<Value> {
@@ -62,6 +74,7 @@ pub async fn start(core: Arc<Core>, meeting_id: String, mic: Option<String>, sys
     if let Some(s) = slot.as_ref() {
         bail!("Already recording a meeting ({})", s.meeting_id);
     }
+    let microphone = core.dictation.reserve(Activity::Meeting).map_err(Activity::busy)?;
     let meeting = core.db.get_meeting(&meeting_id)?;
     if meeting.status == "processing" {
         bail!("This meeting is still being processed");
@@ -118,7 +131,7 @@ pub async fn start(core: Arc<Core>, meeting_id: String, mic: Option<String>, sys
     let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
     let live = core.db.setting_str("transcriptionMode").unwrap_or_else(|| "live".into()) == "live";
     let live_handle = if live { Some(tokio::spawn(asr::live_loop(core.clone(), meeting_id.clone(), start_at, stop_rx))) } else { None };
-    *slot = Some(CaptureSession { meeting_id: meeting_id.clone(), stdin, stop_live: stop_tx });
+    *slot = Some(CaptureSession { meeting_id: meeting_id.clone(), stdin, stop_live: stop_tx, _microphone: microphone });
     drop(slot);
     (core.on_recording)(Some(0.0));
 
@@ -244,6 +257,7 @@ pub fn recover(core: &Core) -> Result<Vec<String>> {
 
 /// Short throwaway recording to check levels (onboarding / settings). Files are deleted afterwards.
 pub async fn audio_test(core: &Core, mic: Option<String>, system: bool, seconds: f64) -> Result<Value> {
+    let _microphone = core.dictation.reserve(Activity::AudioTest).map_err(Activity::busy)?;
     let dir = core.paths.root.join(".audio-test");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir)?;

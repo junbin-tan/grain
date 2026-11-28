@@ -3,5 +3,5 @@
 <plist version="1.0"><dict>
 <key>CFBundleIdentifier</key><string>computer.grain.capture</string>
 <key>CFBundleName</key><string>grain-capture</string>
-<key>NSMicrophoneUsageDescription</key><string>Grain records your microphone during meetings you start. Audio stays on this Mac.</string>
+<key>NSMicrophoneUsageDescription</key><string>Grain records your microphone during meetings you start and when you use the dictation shortcut. Audio stays on this Mac.</string>
 </dict></plist>

@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { api, on, type CatalogModel, type Hardware, type Meeting, type Settings, type Storage } from "./api";
+import { api, on, type CatalogModel, type DictationEntry, type DictationEvent, type Hardware, type Meeting, type Settings, type Storage } from "./api";
 
 export type Route =
   | { name: "home" }
@@ -58,6 +58,23 @@ export function useApp(): Ctx {
   const c = useContext(AppCtx);
   if (!c) throw new Error("useApp outside provider");
   return c;
+}
+
+export function useDictationHistory() {
+  const { toast } = useApp();
+  const [entries, setEntries] = useState<DictationEntry[] | null>(null);
+  const [revision, setRevision] = useState(0);
+  const refresh = useCallback(() => setRevision((n) => n + 1), []);
+  useEffect(() => on<DictationEvent>("dictation", ({ state }) => {
+    if (state === "inserted" || state === "held") refresh();
+  }), [refresh]);
+  useEffect(() => {
+    let current = true;
+    api.dictationHistory().then((rows) => { if (current) setEntries(rows); })
+      .catch((e) => { if (current) toast(String(e), "error"); });
+    return () => { current = false; };
+  }, [revision, toast]);
+  return { entries, refresh };
 }
 
 export function AppProvider({ children }: { children: ReactNode }) {

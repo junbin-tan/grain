@@ -37,6 +37,7 @@ struct Job {
 
 enum Msg {
     Job(Job),
+    Preload(PathBuf),
     Unload,
 }
 
@@ -57,7 +58,7 @@ impl AsrEngine {
         std::thread::Builder::new()
             .name("grain-asr".into())
             .spawn(move || {
-                let mut loaded: Option<(PathBuf, Model, transcribe_cpp::Session)> = None;
+                let mut loaded: Option<Loaded> = None;
                 loop {
                     let msg = match rx.recv_timeout(IDLE_UNLOAD) {
                         Ok(m) => m,
@@ -69,6 +70,7 @@ impl AsrEngine {
                     };
                     match msg {
                         Msg::Unload => loaded = None,
+                        Msg::Preload(path) => { let _ = load(&mut loaded, &path); }
                         Msg::Job(job) => {
                             let r = run_job(&mut loaded, &job);
                             let _ = job.reply.send(r);
@@ -91,16 +93,26 @@ impl AsrEngine {
     pub fn unload(&self) {
         let _ = self.tx.send(Msg::Unload);
     }
+
+    pub fn preload(&self, path: &Path) {
+        let _ = self.tx.send(Msg::Preload(path.to_owned()));
+    }
 }
 
-fn run_job(loaded: &mut Option<(PathBuf, Model, transcribe_cpp::Session)>, job: &Job) -> Result<Vec<Piece>> {
-    if loaded.as_ref().map(|l| &l.0) != Some(&job.model_path) {
+type Loaded = (PathBuf, Model, transcribe_cpp::Session);
+
+fn load<'a>(loaded: &'a mut Option<Loaded>, path: &Path) -> Result<&'a mut Loaded> {
+    if loaded.as_ref().map(|l| l.0.as_path()) != Some(path) {
         *loaded = None;
-        let model = Model::load(&job.model_path).map_err(|e| anyhow!("Could not load speech model: {e}"))?;
+        let model = Model::load(path).map_err(|e| anyhow!("Could not load speech model: {e}"))?;
         let session = model.session().map_err(|e| anyhow!("Could not start speech model: {e}"))?;
-        *loaded = Some((job.model_path.clone(), model, session));
+        *loaded = Some((path.to_owned(), model, session));
     }
-    let (_, model, session) = loaded.as_mut().unwrap();
+    Ok(loaded.as_mut().unwrap())
+}
+
+fn run_job(loaded: &mut Option<Loaded>, job: &Job) -> Result<Vec<Piece>> {
+    let (_, model, session) = load(loaded, &job.model_path)?;
     let caps = model.capabilities().ok();
     let supported: Vec<String> = caps.as_ref().map(|c| c.languages.clone()).unwrap_or_default();
     let detects = caps.as_ref().map(|c| c.supports_language_detect).unwrap_or(false);

@@ -17,6 +17,7 @@ pub mod audio;
 pub mod capture;
 pub mod chat;
 pub mod db;
+pub mod dictation;
 pub mod export;
 pub mod hardware;
 pub mod llm;
@@ -67,6 +68,7 @@ pub struct Core {
     pub llm: llm::LlmManager,
     pub downloads: models::Downloads,
     pub capture: tokio::sync::Mutex<Option<capture::CaptureSession>>,
+    pub dictation: dictation::Dictation,
     pub on_recording: Arc<dyn Fn(Option<f64>) + Send + Sync>,
     /// Models found elsewhere on this Mac (other apps, shared folders), from the last scan.
     pub found: std::sync::Mutex<Vec<local::Found>>,
@@ -76,13 +78,14 @@ impl Core {
     pub fn new(root: &Path, emit: Emit, on_recording: Arc<dyn Fn(Option<f64>) + Send + Sync>) -> Result<Arc<Core>> {
         let paths = Paths::new(root)?;
         let db = db::Db::open(&paths.db)?;
-        for (k, v) in [("transcriptionMode", json!("live")), ("captureSystem", json!(true)), ("languages", json!(["en"])), ("asrLanguage", json!("auto")), ("keepAudio", json!(true)), ("defaultTemplate", json!("general"))] {
+        for (k, v) in [("transcriptionMode", json!("live")), ("captureSystem", json!(true)), ("languages", json!(["en"])), ("asrLanguage", json!("auto")), ("keepAudio", json!(true)), ("defaultTemplate", json!("general")),
+            ("dictationEnabled", json!(false)), ("dictationShortcut", json!("fn")), ("dictationHistory", json!(false))] {
             if db.get_setting(k)?.is_none() {
                 db.set_setting(k, &v)?;
             }
         }
         models::reconcile(&db)?;
-        Ok(Arc::new(Core { db, paths, emit, asr: asr::AsrEngine::new(), llm: llm::LlmManager::default(), downloads: Default::default(), capture: Default::default(), on_recording, found: Default::default() }))
+        Ok(Arc::new(Core { db, paths, emit, asr: asr::AsrEngine::new(), llm: llm::LlmManager::default(), downloads: Default::default(), capture: Default::default(), dictation: Default::default(), on_recording, found: Default::default() }))
     }
 
     /// Look for models other apps already downloaded (no hashing; runs on a blocking thread).
@@ -192,7 +195,38 @@ async fn bootstrap(core: St<'_>) -> Res<Value> {
 
 #[tauri::command]
 fn set_setting(core: St<'_>, key: String, value: Value) -> Res<()> {
+    if matches!(key.as_str(), "dictationEnabled" | "dictationShortcut") { return Err("Change this in Dictation settings.".into()); }
     core.db.set_setting(&key, &value).map_err(e)
+}
+
+#[tauri::command]
+async fn dictation_status(core: St<'_>) -> Res<Value> {
+    dictation::configure(&core, None).await.map_err(e)
+}
+
+#[tauri::command]
+async fn set_dictation(core: St<'_>, enabled: bool, shortcut: Option<String>) -> Res<Value> {
+    dictation::configure(&core, Some((enabled, shortcut))).await.map_err(e)
+}
+
+#[tauri::command]
+fn dictation_history(core: St<'_>) -> Res<Vec<db::Dictation>> {
+    core.db.dictations().map_err(e)
+}
+
+#[tauri::command]
+fn delete_dictation(core: St<'_>, id: i64) -> Res<()> {
+    core.db.delete_dictation(id).map_err(e)
+}
+
+#[tauri::command]
+fn clear_dictations(core: St<'_>) -> Res<()> {
+    core.db.clear_dictations().map_err(e)
+}
+
+#[tauri::command]
+async fn copy_dictation(core: St<'_>, id: Option<i64>) -> Res<()> {
+    dictation::copy(&core, id).await.map_err(e)
 }
 
 #[tauri::command]
@@ -336,9 +370,6 @@ async fn switch_mic(core: St<'_>, uid: String) -> Res<()> {
 
 #[tauri::command]
 async fn audio_test(core: St<'_>, mic: Option<String>, system: bool, seconds: f64) -> Res<Value> {
-    if core.capture.lock().await.is_some() {
-        return Err("A meeting is being recorded.".into());
-    }
     capture::audio_test(&core, mic, system, seconds).await.map_err(e)
 }
 
@@ -653,6 +684,7 @@ fn reveal_data_folder(core: St<'_>) -> Res<()> {
 fn open_privacy_settings(kind: String) -> Res<()> {
     let pane = match kind.as_str() {
         "mic" => "Privacy_Microphone",
+        "accessibility" => "Privacy_Accessibility",
         _ => "Privacy_ScreenCapture",
     };
     std::process::Command::new("/usr/bin/open").arg(format!("x-apple.systempreferences:com.apple.preference.security?{pane}")).spawn().map_err(e)?;
@@ -661,9 +693,7 @@ fn open_privacy_settings(kind: String) -> Res<()> {
 
 #[tauri::command]
 async fn delete_all_data(core: St<'_>, include_models: bool) -> Res<()> {
-    if core.capture.lock().await.is_some() {
-        return Err("Stop the recording first.".into());
-    }
+    let _guard = core.dictation.reserve(dictation::Activity::Deleting).map_err(|busy| e(busy.busy()))?;
     for m in core.db.list_meetings().map_err(e)? {
         core.delete_meeting(&m.id).map_err(e)?;
     }
@@ -677,6 +707,8 @@ async fn delete_all_data(core: St<'_>, include_models: bool) -> Res<()> {
             core.db.set_setting(key, &Value::Null).map_err(e)?;
         }
     }
+    core.db.clear_dictations().map_err(e)?;
+    core.dictation.clear_last().await;
     let c = core.db.conn();
     c.execute_batch("DELETE FROM chat_threads; DELETE FROM templates WHERE builtin=0; INSERT INTO search_index(search_index) VALUES('optimize'); VACUUM;").map_err(e)?;
     c.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(())).map_err(e)?;
@@ -696,10 +728,11 @@ pub fn run() {
             });
 
             // Menu bar item: shows recording time, offers stop/open/quit.
+            let copy_i = MenuItem::with_id(app, "copy-dictation", "Copy last dictation", false, None::<&str>)?;
             let open_i = MenuItem::with_id(app, "open", "Open Grain", true, None::<&str>)?;
             let stop_i = MenuItem::with_id(app, "stop", "Stop recording", false, None::<&str>)?;
             let quit_i = MenuItem::with_id(app, "quit", "Quit Grain", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&open_i, &stop_i, &PredefinedMenuItem::separator(app)?, &quit_i])?;
+            let menu = Menu::with_items(app, &[&copy_i, &open_i, &stop_i, &PredefinedMenuItem::separator(app)?, &quit_i])?;
             let tray = TrayIconBuilder::with_id("grain").icon(app.default_window_icon().cloned().unwrap()).icon_as_template(false).tooltip("Grain").menu(&menu).build(app)?;
             let last = Arc::new(AtomicI64::new(-2));
             let stop_item = stop_i.clone();
@@ -720,6 +753,8 @@ pub fn run() {
                 let _ = core.db.set_setting("recoveredMeetings", &json!(recovered));
             }
             app.manage(core.clone());
+            dictation::sweep(&root)?;
+            dictation::attach(core.clone(), handle, copy_i);
 
             let c = core.clone();
             app.on_menu_event(move |app, ev| match ev.id().as_ref() {
@@ -733,6 +768,12 @@ pub fn run() {
                     let c = c.clone();
                     tauri::async_runtime::spawn(async move {
                         let _ = capture::stop(&c).await;
+                    });
+                }
+                "copy-dictation" => {
+                    let c = c.clone();
+                    tauri::async_runtime::spawn(async move {
+                        let _ = dictation::copy(&c, None).await;
                     });
                 }
                 "quit" => app.exit(0),
@@ -754,18 +795,21 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            // Closing the window while recording keeps recording (menu bar shows it).
+            if window.label() != "main" { return; }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 let core = window.state::<Arc<Core>>();
-                let recording = tauri::async_runtime::block_on(async { core.capture.lock().await.is_some() });
-                if recording {
+                if core.db.setting_bool("dictationEnabled", false) || core.capture.try_lock().map_or(true, |s| s.is_some()) {
                     api.prevent_close();
                     let _ = window.hide();
+                } else {
+                    // The hidden overlay is a second window, so the last-window exit won't fire.
+                    window.app_handle().exit(0);
                 }
             }
         })
         .invoke_handler(tauri::generate_handler![
             bootstrap, set_setting, list_meetings, create_meeting, meeting_detail, enhanced_version, update_meeting, delete_meeting, delete_audio,
+            dictation_status, set_dictation, dictation_history, delete_dictation, clear_dictations, copy_dictation,
             save_manual_note, save_enhanced_note, update_segment, add_mark, list_action_items, set_action_status,
             capture_permissions, request_permission, list_devices, start_recording, audio_test, pause_recording, resume_recording, stop_recording, switch_mic,
             transcribe_meeting, warm_models, enhance_notes, ask, list_threads, thread_messages, delete_thread, search, reindex_semantic,
@@ -773,6 +817,15 @@ pub fn run() {
             export_meeting, export_preview, print_window, reveal_data_folder, open_privacy_settings, delete_all_data,
             e2e_say, e2e_report, e2e_file, e2e_exit
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Grain");
+        .build(tauri::generate_context!())
+        .expect("error while running Grain")
+        .run(|app, event| {
+            // A Dock click brings back a main window hidden by closing it.
+            if let tauri::RunEvent::Reopen { .. } = event {
+                if let Some(w) = app.get_webview_window("main") {
+                    let _ = w.show();
+                    let _ = w.set_focus();
+                }
+            }
+        });
 }

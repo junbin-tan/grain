@@ -128,7 +128,19 @@ export type Source = { n: number; meetingId: string; meetingTitle: string; meeti
 export type ChatMessage = { id: number; threadId: string; role: "user" | "assistant"; content: string; sources: Source[]; createdAt: number };
 export type SearchHit = { meetingId: string; meetingTitle: string; meetingDate: number; kind: string; refId: number; startMs: number | null; snippet: string; text: string; score: number };
 export type Recommendation = { asr: string[]; llm: string; embed: string; reasons: Record<string, string> };
-export type Permissions = { mic: "granted" | "denied" | "restricted" | "not_determined"; screen: "granted" | "not_granted" };
+export type Permissions = { mic: "granted" | "denied" | "restricted" | "not_determined"; screen: "granted" | "not_granted"; accessibility: "granted" | "not_granted" };
+export type DictationStatus = {
+  enabled: boolean;
+  shortcut: string;
+  registered: boolean;
+  accessibility: boolean;
+  history: boolean;
+  hasLast: boolean;
+  error: string | null;
+};
+export type DictationEntry = { id: number; createdAt: number; text: string };
+export type DictationState = "starting" | "listening" | "locked" | "transcribing" | "empty" | "micError" | "asrError" | "held" | "blocked" | "noAccess" | "inserted" | "cancelled" | "idle";
+export type DictationEvent = { state: DictationState; theme: "light" | "dark" | null };
 export type Device = { uid: string; name: string; default: boolean };
 export type Storage = { models: number; recordings: number; database: number; root: string; freeDisk: number | null };
 export type Settings = Record<string, any>;
@@ -150,7 +162,7 @@ export const api = {
   listActionItems: () => invoke<{ item: ActionItem; meetingTitle: string | null; meetingDate: number | null }[]>("list_action_items"),
   setActionStatus: (id: number, status: "open" | "done") => invoke<void>("set_action_status", { id, status }),
   permissions: () => invoke<Permissions>("capture_permissions"),
-  requestPermission: (kind: "mic" | "screen") => invoke<Permissions>("request_permission", { kind }),
+  requestPermission: (kind: keyof Permissions) => invoke<Permissions>("request_permission", { kind }),
   devices: () => invoke<Device[]>("list_devices"),
   startRecording: (meetingId: string, mic: string | null, system: boolean) => invoke<void>("start_recording", { meetingId, mic, system }),
   pauseRecording: () => invoke<void>("pause_recording"),
@@ -158,6 +170,12 @@ export const api = {
   stopRecording: () => invoke<void>("stop_recording"),
   switchMic: (uid: string) => invoke<void>("switch_mic", { uid }),
   audioTest: (mic: string | null, system: boolean, seconds: number) => invoke<{ mic: number; system: number; errors: string[] }>("audio_test", { mic, system, seconds }),
+  dictationStatus: () => invoke<DictationStatus>("dictation_status"),
+  setDictation: (enabled: boolean, shortcut?: string | null) => invoke<DictationStatus>("set_dictation", { enabled, shortcut }),
+  dictationHistory: () => invoke<DictationEntry[]>("dictation_history"),
+  deleteDictation: (id: number) => invoke<void>("delete_dictation", { id }),
+  clearDictations: () => invoke<void>("clear_dictations"),
+  copyDictation: (id?: number | null) => invoke<void>("copy_dictation", { id }),
   transcribeMeeting: (id: string) => invoke<void>("transcribe_meeting", { id }),
   warmModels: () => invoke<void>("warm_models"),
   enhanceNotes: (id: string, templateId?: string) => invoke<Note>("enhance_notes", { id, templateId }),
@@ -183,7 +201,7 @@ export const api = {
   exportPreview: (id: string) => invoke<string>("export_preview", { id }),
   printWindow: () => invoke<void>("print_window"),
   revealDataFolder: () => invoke<void>("reveal_data_folder"),
-  openPrivacySettings: (kind: "mic" | "screen") => invoke<void>("open_privacy_settings", { kind }),
+  openPrivacySettings: (kind: keyof Permissions) => invoke<void>("open_privacy_settings", { kind }),
   deleteAllData: (includeModels: boolean) => invoke<void>("delete_all_data", { includeModels }),
 };
 

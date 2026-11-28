@@ -147,10 +147,23 @@ CREATE VIRTUAL TABLE search_index USING fts5(
 INSERT INTO search_index(search_index, rank) VALUES('secure-delete', 1);
 INSERT INTO search_index(search_index) VALUES('optimize');
 "#,
+    "CREATE TABLE dictations(id INTEGER PRIMARY KEY, created_at INTEGER NOT NULL, text TEXT NOT NULL);",
 ];
 
 pub struct Db {
     conn: Mutex<Connection>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Dictation {
+    pub id: i64,
+    pub created_at: i64,
+    pub text: String,
+}
+
+fn dictation_row(r: &rusqlite::Row) -> rusqlite::Result<Dictation> {
+    Ok(Dictation { id: r.get(0)?, created_at: r.get(1)?, text: r.get(2)? })
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -458,6 +471,14 @@ impl Db {
         Ok(())
     }
 
+    pub fn set_dictation_preferences(&self, enabled: bool, shortcut: &str) -> Result<()> {
+        self.conn().execute(
+            "INSERT INTO settings(key,value) VALUES('dictationEnabled',?),('dictationShortcut',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            params![enabled.to_string(), serde_json::to_string(shortcut)?],
+        )?;
+        Ok(())
+    }
+
     pub fn all_settings(&self) -> Result<serde_json::Map<String, Value>> {
         let c = self.conn();
         let mut st = c.prepare("SELECT key,value FROM settings")?;
@@ -468,6 +489,44 @@ impl Db {
             m.insert(k, serde_json::from_str(&v).unwrap_or(Value::Null));
         }
         Ok(m)
+    }
+
+    // ---------- dictation history ----------
+
+    pub fn add_dictation(&self, text: &str) -> Result<()> {
+        let mut c = self.conn();
+        let tx = c.transaction()?;
+        tx.execute("INSERT INTO dictations(created_at,text) VALUES(?,?)", params![now_ms(), text])?;
+        tx.execute("DELETE FROM dictations WHERE id IN (SELECT id FROM dictations ORDER BY id DESC LIMIT -1 OFFSET 200)", [])?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn dictations(&self) -> Result<Vec<Dictation>> {
+        let c = self.conn();
+        let mut st = c.prepare("SELECT id,created_at,text FROM dictations ORDER BY id DESC")?;
+        let rows = st.query_map([], dictation_row)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn dictation(&self, id: i64) -> Result<Dictation> {
+        self.conn().query_row("SELECT id,created_at,text FROM dictations WHERE id=?", [id], dictation_row)
+            .optional()?.ok_or_else(|| anyhow!("This dictation is no longer in history."))
+    }
+
+    pub fn delete_dictation(&self, id: i64) -> Result<()> {
+        let c = self.conn();
+        c.execute("DELETE FROM dictations WHERE id=?", [id])?;
+        // Old WAL frames still hold the deleted text until the WAL is truncated.
+        c.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))?;
+        Ok(())
+    }
+
+    pub fn clear_dictations(&self) -> Result<()> {
+        let c = self.conn();
+        c.execute("DELETE FROM dictations", [])?;
+        c.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))?;
+        Ok(())
     }
 
     // ---------- meetings ----------
@@ -1181,6 +1240,43 @@ mod tests {
         drop(c);
         drop(db);
         Db::open(&path).unwrap(); // reopening an upgraded database is a no-op
+    }
+
+    #[test]
+    fn upgrades_v2_dictation_history() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("grain.db");
+        let old = Connection::open(&path)?;
+        for migration in &MIGRATIONS[..2] {
+            old.execute_batch(migration)?;
+        }
+        old.pragma_update(None, "user_version", 2)?;
+        old.execute("INSERT INTO settings VALUES('keepAudio','false')", [])?;
+        drop(old);
+        let db = Db::open(&path)?;
+        assert_eq!(db.conn().query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))?, 3);
+        assert!(!db.setting_bool("keepAudio", true));
+        assert!(db.dictations()?.is_empty());
+        db.add_dictation("private phrase")?;
+        assert!(db.search("private phrase", None, None, 10)?.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn prunes_and_deletes_dictations() -> Result<()> {
+        let db = Db::memory()?;
+        for i in 1..=204 {
+            db.add_dictation(&format!("Dictation {i}"))?;
+        }
+        let rows = db.dictations()?;
+        assert_eq!(rows.iter().map(|r| r.id).collect::<Vec<_>>(), (5..=204).rev().collect::<Vec<_>>());
+        assert_eq!(db.dictation(204)?.text, "Dictation 204");
+        db.delete_dictation(204)?;
+        assert!(db.dictation(204).is_err());
+        assert_eq!(db.dictations()?.len(), 199);
+        db.clear_dictations()?;
+        assert!(db.dictations()?.is_empty());
+        Ok(())
     }
 
     #[test]

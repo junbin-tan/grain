@@ -31,6 +31,11 @@ These are stated plainly. Nothing below is hidden behind a fake button: features
 
 ## Behavioural limits
 
+- **Dictation and secure fields.** Grain never pastes while macOS reports secure input, including in protected password fields. Switching apps during transcription also holds the text. Choose **Copy last dictation** from the menu bar to retrieve it. Grain checks the frontmost app and cannot distinguish two ordinary fields in that same app.
+- **Apps that block synthetic paste** may ignore Grain's ⌘V. Use **Copy last dictation** and paste it yourself in a field that accepts text.
+- **Accessibility after an update.** Builds are ad-hoc signed. macOS may require you to allow Grain again under System Settings › Privacy & Security › Accessibility. Returning to Settings › Dictation checks the grant again.
+- **Fn and the Globe key.** A macOS Globe-key action can compete with Fn dictation. Set “Press Globe key to” to “Do nothing” in Keyboard settings, or select ⌥ Space or ⌃ ⌥ Space in Grain.
+- **Meeting recording and dictation** share the microphone. While a meeting is recording, dictation is blocked. Finish or cancel a dictation before starting a meeting or an audio test.
 - **Finding other apps' models:** catalogue models are recognised in LM Studio/Jan/GPT4All/shared folders only if the file keeps its original name and exact size (Hugging Face and Ollama copies are matched by hash regardless of name). Handy in portable mode keeps its cache next to the app, so add that folder under Settings › Privacy & data. Other macOS accounts' home folders can't be read; share models via `/Users/Shared`.
 - **Echo:** on speakers without headphones, the mic hears the call. Before transcribing, Grain silences mic audio whose loudness follows the system track (any language), then also drops mic lines that repeat a system line. If you talk *over* the other side, those words can be lost from "Me". Headphones give the cleanest "Me/Them" split.
 - **Owners:** "Me" can be assigned as owner when the user said the line, even if it wasn't phrased as an explicit "I'll". Owners and deadlines must appear in the cited lines or your notes, or they're removed and the removal is reported.

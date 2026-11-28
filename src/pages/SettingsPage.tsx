@@ -1,15 +1,21 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { confirm, openFolder } from "../lib/dialogs";
-import { AudioLines, Mic, Plus, ShieldCheck, Trash2 } from "lucide-react";
-import { api, on, type Device, type Permissions, type Template } from "../lib/api";
-import { fmtBytes, langName, LANGUAGES, PRIORITY_LANGUAGES } from "../lib/format";
-import { useApp } from "../lib/store";
+import { AudioLines, CircleAlert, CircleCheck, Mic, Plus, ShieldCheck, Trash2 } from "lucide-react";
+import { api, on, type Device, type DictationStatus, type Permissions, type Template } from "../lib/api";
+import { fmtBytes, fmtDate, fmtTime, langName, LANGUAGES, PRIORITY_LANGUAGES } from "../lib/format";
+import { useApp, useDictationHistory } from "../lib/store";
 import { Badge, Button, Kbd, LevelBars, Select, Toggle } from "../components/ui";
 
 const SECTIONS = [
-  ["general", "General"], ["audio", "Audio"], ["transcription", "Transcription"], ["notes", "Notes & templates"],
+  ["general", "General"], ["audio", "Audio"], ["transcription", "Transcription"], ["dictation", "Dictation"], ["notes", "Notes & templates"],
   ["search", "Search"], ["privacy", "Privacy & data"], ["shortcuts", "Keyboard shortcuts"], ["about", "About"],
 ] as const;
+
+const DICTATION_SHORTCUTS = [
+  { value: "fn", label: "Fn" },
+  { value: "option+space", label: "⌥ Space" },
+  { value: "control+option+space", label: "⌃ ⌥ Space" },
+];
 
 function Row({ label, desc, children }: { label: string; desc?: ReactNode; children: ReactNode }) {
   return (
@@ -119,6 +125,41 @@ function Templates() {
   );
 }
 
+function DictationHistory({ saving }: { saving: boolean }) {
+  const { toast } = useApp();
+  const { entries, refresh } = useDictationHistory();
+  const remove = async (id?: number) => {
+    const label = id === undefined ? "Clear history" : "Delete dictation";
+    try {
+      if (!(await confirm(id === undefined ? "Delete all saved dictations from this Mac?" : "Delete this saved dictation?", { title: label, okLabel: label }))) return;
+      if (id === undefined) await api.clearDictations();
+      else await api.deleteDictation(id);
+      refresh();
+    } catch (e) { toast(String(e), "error"); }
+  };
+  // Entries saved earlier stay listed (and deletable) after saving is turned off.
+  if (!entries || (!saving && !entries.length)) return null;
+  return (
+    <Card title="Saved dictations">
+      {entries.length ? <>
+        <ul>
+          {entries.map(({ id, text, createdAt }) => (
+            <li key={id} className="flex items-center gap-2 border-b border-line py-3">
+              <div className="min-w-0 flex-1">
+                <p className="body selectable whitespace-pre-wrap wrap-anywhere">{text}</p>
+                <time className="timestamp text-ink-muted" dateTime={new Date(createdAt).toISOString()}>{fmtDate(createdAt)} · {fmtTime(createdAt)}</time>
+              </div>
+              <Button size="sm" onClick={() => api.copyDictation(id).then(() => toast("Dictation copied", "success")).catch((e) => toast(String(e), "error"))}>Copy</Button>
+              <Button size="sm" variant="danger" onClick={() => remove(id)}>Delete</Button>
+            </li>
+          ))}
+        </ul>
+        <div className="flex justify-end py-3"><Button size="sm" variant="danger" onClick={() => remove()}>Clear history</Button></div>
+      </> : <p className="caption py-3 text-ink-muted">No saved dictations.</p>}
+    </Card>
+  );
+}
+
 export function SettingsPage({ section: initial }: { section?: string }) {
   const { settings, setSetting, catalog, navigate, storage, refreshStorage, hardware, toast, refreshMeetings, refreshCatalog } = useApp();
   const [section, setSection] = useState(initial ?? "general");
@@ -126,6 +167,31 @@ export function SettingsPage({ section: initial }: { section?: string }) {
   const [perms, setPerms] = useState<Permissions | null>(null);
   const [templates, setTemplates] = useState<Template[]>([]);
   const [indexing, setIndexing] = useState(false);
+  const [dictation, setDictation] = useState<DictationStatus | null>(null);
+  const [savingDictation, setSavingDictation] = useState(false);
+  const showDictation = section === "dictation" || section === "shortcuts";
+
+  useEffect(() => {
+    if (!showDictation || savingDictation) return;
+    let request = 0;
+    const refresh = async () => {
+      const current = ++request;
+      try {
+        const status = await api.dictationStatus();
+        if (current === request) setDictation(status);
+      } catch (e) { if (current === request) toast(String(e), "error"); }
+    };
+    refresh();
+    window.addEventListener("focus", refresh);
+    return () => { request++; window.removeEventListener("focus", refresh); };
+  }, [showDictation, savingDictation, toast]);
+
+  const saveDictation = async (change: Promise<DictationStatus>) => {
+    setSavingDictation(true);
+    try { setDictation(await change); }
+    catch (e) { toast(String(e), "error"); }
+    finally { setSavingDictation(false); }
+  };
 
   useEffect(() => { api.devices().then(setDevices).catch(() => {}); api.permissions().then(setPerms).catch(() => {}); api.listTemplates().then(setTemplates); refreshStorage(); }, [section]);
 
@@ -153,7 +219,9 @@ export function SettingsPage({ section: initial }: { section?: string }) {
     );
   };
   const asr = catalog.find((m) => m.id === settings.asrModel);
-  const shortcuts: [string, string][] = [["⌘N", "New note"], ["⌘K", "Search"], ["⌘J", "Ask Grain"], ["⌘R", "Start / stop recording"], ["⌘⇧P", "Pause / resume recording"], ["⌘M", "Mark an important moment"], ["⌘E", "Enhance notes"], ["⌘1 / ⌘2 / ⌘3", "My notes / Enhanced / Transcript"], ["⌘,", "Settings"], ["⌘[", "Back"]];
+  const binding = dictation?.shortcut ?? settings.dictationShortcut ?? "fn";
+  const bindingLabel = DICTATION_SHORTCUTS.find((s) => s.value === binding)?.label ?? binding;
+  const shortcuts: [string, string][] = [["⌘N", "New note"], ["⌘K", "Search"], ["⌘J", "Ask Grain"], ["⌘R", "Start / stop recording"], ["⌘⇧P", "Pause / resume recording"], [bindingLabel, "Dictate in any app"], ["⌘M", "Mark an important moment"], ["⌘E", "Enhance notes"], ["⌘1 / ⌘2 / ⌘3", "My notes / Enhanced / Transcript"], ["⌘,", "Settings"], ["⌘[", "Back"]];
 
   return (
     <div className="flex h-full">
@@ -228,6 +296,35 @@ export function SettingsPage({ section: initial }: { section?: string }) {
               </>
             )}
 
+            {section === "dictation" && dictation && (
+              <>
+                <Card>
+                  <fieldset disabled={savingDictation}>
+                    <Row label="Enable dictation" desc="Hold the shortcut in any app, speak, release. Tap it once for hands-free; Esc cancels.">
+                      <Toggle label="Enable dictation" checked={dictation.enabled} onChange={(enabled) => saveDictation(api.setDictation(enabled))} />
+                    </Row>
+                    <Row label="Shortcut" desc={binding === "fn" ? "In Keyboard settings, set “Press Globe key to” to “Do nothing”." : undefined}>
+                      <Select label="Dictation shortcut" value={binding} options={DICTATION_SHORTCUTS} onChange={(key) => saveDictation(api.setDictation(dictation.enabled, key))} />
+                    </Row>
+                    {dictation.error && <p role="status" className="caption flex items-center gap-2 py-2 text-clay"><CircleAlert className="size-4 shrink-0" strokeWidth={1.75} />{dictation.error}</p>}
+                    <Row label="Accessibility" desc="Allows Grain to listen for the shortcut and paste into the focused app.">
+                      <div className="flex items-center gap-2">
+                        <Badge tone={dictation.accessibility ? "sprout" : "clay"}>
+                          {dictation.accessibility ? <CircleCheck className="size-3" strokeWidth={1.75} /> : <CircleAlert className="size-3" strokeWidth={1.75} />}
+                          {dictation.accessibility ? "Allowed" : "Not allowed"}
+                        </Badge>
+                        <Button size="sm" onClick={() => api.openPrivacySettings("accessibility").catch((e) => toast(String(e), "error"))}>Open System Settings</Button>
+                      </div>
+                    </Row>
+                    <Row label="Save dictation history" desc="Saved on this Mac. Text only, no audio.">
+                      <Toggle label="Save dictation history" checked={dictation.history} onChange={(v) => saveDictation(setSetting("dictationHistory", v).then(() => ({ ...dictation, history: v })))} />
+                    </Row>
+                  </fieldset>
+                </Card>
+                <DictationHistory saving={dictation.history} />
+              </>
+            )}
+
             {section === "notes" && (
               <>
                 <Card>
@@ -250,7 +347,7 @@ export function SettingsPage({ section: initial }: { section?: string }) {
               <>
                 <div className="mt-5 flex gap-3 rounded-lg bg-paper-sunken p-4 text-[13px] leading-relaxed text-ink-muted">
                   <ShieldCheck className="mt-0.5 size-5 shrink-0" />
-                  <div>Grain has no account, no telemetry and no cloud. Audio, transcripts, notes, embeddings and chats are stored only in the folder below. The only network requests Grain makes are model downloads you start in Models. The local AI runtime is started with networking disabled and only listens on 127.0.0.1.</div>
+                  <div>Grain has no account, no telemetry and no cloud. Meeting audio, transcripts, notes, embeddings and chats are stored only in the folder below. The only network requests Grain makes are model downloads you start in Models. The local AI runtime is started with networking disabled and only listens on 127.0.0.1.</div>
                 </div>
                 <Card title="Your data">
                   <Row label="Data folder" desc={<span className="selectable font-mono text-[11.5px]">{storage?.root}</span>}><Button size="sm" onClick={() => api.revealDataFolder()}>Show in Finder</Button></Row>
@@ -267,21 +364,21 @@ export function SettingsPage({ section: initial }: { section?: string }) {
                     ))}{!((settings.modelFolders as string[]) ?? []).length && "Sharing this Mac? Put model files in /Users/Shared and every account's Grain finds them."}</>}>
                     <Button size="sm" onClick={async () => { const f = await openFolder(); if (!f) return; await setSetting("modelFolders", [...new Set([...(((settings.modelFolders as string[]) ?? [])), f])]); await api.rescanLocalModels(); refreshCatalog(); }}>Add folder…</Button>
                   </Row>
-                  <Row label="Delete all meetings" desc="Removes every meeting, note, transcript, recording and chat. Models are kept.">
+                  <Row label="Delete all meetings and dictations" desc="Removes every meeting, note, transcript, recording, chat and saved dictation. Models are kept.">
                     <Button size="sm" variant="danger" onClick={async () => {
-                      if (!(await confirm("Delete all meetings, notes, transcripts, recordings and chats from this Mac? This cannot be undone.", { title: "Delete all data", okLabel: "Delete everything" }))) return;
-                      try { await api.deleteAllData(false); await refreshMeetings(); refreshStorage(); toast("All meeting data deleted", "success"); } catch (e) { toast(String(e), "error"); }
+                      if (!(await confirm("Delete all meetings, notes, transcripts, recordings, chats and saved dictations from this Mac? This cannot be undone.", { title: "Delete all data", okLabel: "Delete everything" }))) return;
+                      try { await api.deleteAllData(false); await refreshMeetings(); refreshStorage(); toast("Meetings and dictations deleted", "success"); } catch (e) { toast(String(e), "error"); }
                     }}>Delete all</Button>
                   </Row>
                   <Row label="Delete all data and models" desc="Also removes downloaded models.">
                     <Button size="sm" variant="danger" onClick={async () => {
-                      if (!(await confirm("Delete all meetings and all downloaded models? This cannot be undone.", { title: "Delete everything", okLabel: "Delete everything" }))) return;
+                      if (!(await confirm("Delete all meetings, saved dictations and downloaded models? This cannot be undone.", { title: "Delete everything", okLabel: "Delete everything" }))) return;
                       try { await api.deleteAllData(true); await refreshMeetings(); await refreshCatalog(); refreshStorage(); toast("Everything deleted", "success"); } catch (e) { toast(String(e), "error"); }
                     }}>Delete everything</Button>
                   </Row>
                 </Card>
                 <Card title="Recording consent">
-                  <div className="py-3.5 text-[12.5px] leading-relaxed text-ink-muted">Recording laws differ between countries and states. Some require everyone's consent. Tell participants you are recording and stop if anyone objects. Grain shows a recording indicator in the window and the menu bar whenever it records, and only records after you press Record.</div>
+                  <div className="py-3.5 text-[12.5px] leading-relaxed text-ink-muted">Recording laws differ between countries and states. Some require everyone's consent. Tell participants you are recording and stop if anyone objects. Grain shows a recording indicator in the window and the menu bar while recording a meeting, and only records meetings after you press Record.</div>
                 </Card>
               </>
             )}

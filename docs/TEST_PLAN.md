@@ -90,6 +90,23 @@ What the 38 steps cover: onboarding (all 8 steps, real model verification, audio
 | Permission denial | **Pass**: without screen permission the helper reports `permission` instead of blocking; the UI shows a toast with Open Settings | round 3 fix |
 | Audio device changes, long recordings, screen lock | **Not run** on hardware | KNOWN_LIMITATIONS |
 
+## System-wide dictation (manual)
+
+Pending on an installed build with a local speech model. Use a test account or disposable text for the paste and deletion cases.
+
+| Case | What to check |
+|---|---|
+| Hold / tap / Esc | Hold Fn, wait for “Listening”, speak and release. The text appears once. Tap for “Listening hands-free”, then press again to finish. Esc during capture or transcription inserts nothing. Try silence, a one-word answer and rapid re-presses. |
+| Destination apps | Repeat in TextEdit, a Safari textarea, a Chrome contenteditable field, Slack (Electron), VS Code, Terminal and Notes. Check the first word, insertion at the cursor and that the pill leaves focus in the target app. |
+| Missing or changed destination | Try a protected password field, no focused field and switching apps during transcription. Check for stray text. Secure input or an app switch must prevent paste. Recover the sentence with **Copy last dictation**. |
+| Keyboard and Globe key | Use a Dvorak layout and an external keyboard with ⌥ Space. Try all three bindings and check the displayed shortcut after a fallback. With Fn, check macOS's Globe-key action and repeat with “Do nothing”. |
+| Clipboard | Copy rich text and then an image before separate dictations. Paste the original afterwards and check its formatting or image. Copy a newer item during transcription and verify it wins. Check a second device on Universal Clipboard for dictation text. |
+| Meeting and audio test | Start a meeting, press Fn and check “Grain is recording a meeting”. Start a dictation, then try starting a meeting or testing audio. The current capture must keep running. |
+| Window, theme and permissions | Close the main window with dictation enabled, dictate and reopen from the tray. Check the pill on another Space, light/dark/system appearance and reduced motion. Revoke Accessibility and check Settings and the “Allow Accessibility for Grain in System Settings” state. Re-allow Grain and focus Settings to retry registration. |
+| History and privacy | With history off, dictate and check for zero new `dictations` rows. Enable history, verify newest-first text and time, Copy, Delete and Clear history (including cancelling). Check that cancelled or held dictations create no row. Confirm `<data>/dictation/` has no audio after success, cancellation or relaunch after an interruption. |
+| Offline | With a model installed, repeat dictation and insertion under `scripts/offline.sh`. Check audio cleanup and the history-off database again. |
+| Latency | Measure key-down to the helper's `started` event and key-up to paste posted on an M-series Mac, cold and warm. Check for clipped first words. Targets are startup p95 ≤ 300 ms and warm Parakeet release-to-paste p50 ≤ 500 ms. Log timings only. |
+
 ## Transcription tests
 
 Audio is macOS TTS (`say`), so accents and conditions are idealised. Error rate = word-level for space-delimited scripts, character-level for CJK; case and punctuation ignored. "Script-normalised" maps Traditional to Simplified characters before scoring.
