@@ -580,11 +580,13 @@ pub fn copy_text(text: &str) -> Result<()> {
     })
 }
 
-fn with_overlay(
+/// Run `f` on the main thread with the native window behind a Tauri window label.
+pub(crate) fn with_window(
     app: &tauri::AppHandle,
+    label: &str,
     f: impl FnOnce(&NSWindow, MainThreadMarker) + Send + 'static,
 ) {
-    let Some(window) = app.get_webview_window("dictation") else {
+    let Some(window) = app.get_webview_window(label) else {
         return;
     };
     let _ = app.run_on_main_thread(move || {
@@ -599,7 +601,7 @@ fn with_overlay(
 
 /// Order the click-through overlay front on the mouse's display without taking focus.
 pub fn show_overlay(app: &tauri::AppHandle) {
-    with_overlay(app, |window, mtm| {
+    with_window(app, "dictation", |window, mtm| {
         let mouse = NSEvent::mouseLocation();
         let screens = NSScreen::screens(mtm);
         if let Some(screen) = screens
@@ -626,7 +628,7 @@ pub fn show_overlay(app: &tauri::AppHandle) {
 
 /// Order the overlay out on the main thread.
 pub fn hide_overlay(app: &tauri::AppHandle) {
-    with_overlay(app, |window, _| window.orderOut(None));
+    with_window(app, "dictation", |window, _| window.orderOut(None));
 }
 
 #[cfg(test)]

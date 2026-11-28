@@ -50,6 +50,7 @@ pub async fn request_permission(kind: &str) -> Result<Value> {
     let command = match kind {
         "mic" => "request-mic",
         "screen" => "request-screen",
+        "calendar" => "request-calendar",
         "accessibility" => {
             crate::dictation::macos::accessibility_trusted(true);
             "permissions"
@@ -62,6 +63,11 @@ pub async fn request_permission(kind: &str) -> Result<Value> {
 fn with_accessibility(mut permissions: Value) -> Value {
     permissions["accessibility"] = json!(if crate::dictation::macos::accessibility_trusted(false) { "granted" } else { "not_granted" });
     permissions
+}
+
+/// Calendar events on now or in the next few minutes (EventKit, in the helper so macOS asks for Grain).
+pub async fn calendar_events() -> Result<Vec<crate::detect::Event>> {
+    Ok(serde_json::from_value(helper_json(&["calendar"]).await?["events"].take())?)
 }
 
 pub async fn devices() -> Result<Value> {
@@ -198,7 +204,13 @@ async fn finalize(core: Arc<Core>, meeting_id: String, live: Option<tokio::task:
     tokio::spawn(async move { warm.llm.warm(&warm).await }); // the user usually enhances next
     let status = if clean { "done" } else { "interrupted" };
     let _ = core.db.set_status(&meeting_id, status);
+    // Without a speech model the audio waits for the user to transcribe it: nothing is final yet.
+    let final_transcript = clean && err.is_none() && asr::asr_config(&core).is_ok();
     (core.emit)("meeting-status", json!({"meetingId": meeting_id, "status": status, "error": err}));
+    // Both transcription modes end here with the transcript final; this runs without any window open.
+    if final_transcript {
+        crate::notes::auto_enhance(core, &meeting_id).await;
+    }
 }
 
 /// Retention policy: with "Keep audio" off, audio is deleted once the transcript exists.

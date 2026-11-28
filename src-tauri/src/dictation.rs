@@ -184,6 +184,9 @@ impl Dictation {
         Ok(Reservation(self.activity.clone()))
     }
 
+    /// Grain itself is using the microphone (meeting, dictation or audio test).
+    pub(crate) fn busy(&self) -> bool { self.activity.lock().unwrap().is_some() }
+
     pub async fn clear_last(&self) {
         self.state.lock().await.last = None;
         if let Some(ui) = self.ui.get() { let _ = ui.copy.set_enabled(false); }

@@ -1,22 +1,35 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { CircleDashed, History, RefreshCw } from "lucide-react";
-import { api, on, type ActionItem, type MeetingDetail, type Note, type Segment, type Template } from "../lib/api";
+import { api, on, type ActionItem, type EnhanceStage, type MeetingDetail, type Note, type Segment, type Template } from "../lib/api";
 import { relTime } from "../lib/format";
 import { useApp } from "../lib/store";
 import { Editor } from "./Editor";
 import { Badge, Banner, Button, CitationChip, EmptyState, GrainMark, Menu, MenuItem, Progress, VerifyBadge } from "./ui";
 
-const STAGES: Record<string, string> = { loading: "Loading the local model…", reading: "Reading the transcript…", writing: "Writing your notes…", checking: "Checking facts against the transcript…" };
+const STAGES: Record<string, string> = { queued: "Waiting for another meeting's notes…", loading: "Loading the local model…", reading: "Reading the transcript…", writing: "Writing your notes…", checking: "Checking facts against the transcript…" };
 
-export function useEnhance(meetingId: string, onDone: () => void) {
+/** Enhance progress for one meeting, whether the user started it or Grain did after the recording ended.
+ * `running` is the backend's stage when the page loaded, so a run started elsewhere shows straight away. */
+export function useEnhance(meetingId: string, running: EnhanceStage | null | undefined, onDone: () => void) {
   const { toast } = useApp();
-  const [stage, setStage] = useState<{ stage: string; progress: number } | null>(null);
+  const [stage, setStage] = useState<EnhanceStage | null>(null);
+  const current = useRef(stage);
+  current.current = stage; // read by run(), which keyboard handlers may hold from an older render
+  const manual = useRef(false);
+  const done = useRef(onDone);
+  done.current = onDone;
+  useEffect(() => { if (running) setStage(running); }, [running?.stage, running?.progress]);
   useEffect(() => on<any>("enhance-status", (e) => {
     if (e.meetingId !== meetingId) return;
-    if (e.stage === "done" || e.stage === "error") setStage(null);
-    else setStage({ stage: e.stage, progress: e.progress ?? 0 });
+    if (e.stage === "done" || e.stage === "error") {
+      setStage(null);
+      if (!manual.current && e.stage === "done") done.current();
+      if (!manual.current && e.stage === "error") toast(e.error ?? "Enhanced notes failed", "error");
+    } else setStage({ stage: e.stage, progress: e.progress ?? 0 });
   }), [meetingId]);
   const run = async (templateId?: string) => {
+    if (current.current) return; // already running, maybe started automatically
+    manual.current = true;
     setStage({ stage: "loading", progress: 0 });
     try {
       await api.enhanceNotes(meetingId, templateId);
@@ -24,6 +37,7 @@ export function useEnhance(meetingId: string, onDone: () => void) {
     } catch (e) {
       toast(String(e), "error");
     } finally {
+      manual.current = false;
       setStage(null);
     }
   };

@@ -17,6 +17,7 @@ pub mod audio;
 pub mod capture;
 pub mod chat;
 pub mod db;
+pub mod detect;
 pub mod dictation;
 pub mod export;
 pub mod hardware;
@@ -72,6 +73,10 @@ pub struct Core {
     pub on_recording: Arc<dyn Fn(Option<f64>) + Send + Sync>,
     /// Models found elsewhere on this Mac (other apps, shared folders), from the last scan.
     pub found: std::sync::Mutex<Vec<local::Found>>,
+    /// Enhanced-notes runs in progress (one per meeting, one at a time).
+    pub enhancing: notes::Runs,
+    /// Meeting detection: the current "Start notes" offer and what was already offered.
+    pub detect: detect::Detector,
 }
 
 impl Core {
@@ -85,7 +90,7 @@ impl Core {
             }
         }
         models::reconcile(&db)?;
-        Ok(Arc::new(Core { db, paths, emit, asr: asr::AsrEngine::new(), llm: llm::LlmManager::default(), downloads: Default::default(), capture: Default::default(), dictation: Default::default(), on_recording, found: Default::default() }))
+        Ok(Arc::new(Core { db, paths, emit, asr: asr::AsrEngine::new(), llm: llm::LlmManager::default(), downloads: Default::default(), capture: Default::default(), dictation: Default::default(), on_recording, found: Default::default(), enhancing: Default::default(), detect: Default::default() }))
     }
 
     /// Look for models other apps already downloaded (no hashing; runs on a blocking thread).
@@ -259,6 +264,7 @@ fn meeting_detail(core: St<'_>, id: String) -> Res<Value> {
         "actionItems": d.action_items(Some(&id)).map_err(e)?,
         "marks": d.marks(&id).map_err(e)?,
         "recordings": d.recordings(&id).map_err(e)?,
+        "enhancing": core.enhancing.stage(&id),
     }))
 }
 
@@ -401,11 +407,25 @@ async fn warm_models(core: St<'_>) -> Res<()> {
 
 #[tauri::command]
 async fn enhance_notes(core: St<'_>, id: String, template_id: Option<String>) -> Res<db::Note> {
+    let run = core.enhancing.begin(&id).map_err(e)?; // e.g. the automatic run after a meeting is still going
     let r = notes::enhance(core.inner().clone(), &id, template_id.as_deref()).await;
+    drop(run);
     if let Err(err) = &r {
         (core.emit)("enhance-status", json!({"meetingId": id, "stage": "error", "error": err.to_string()}));
     }
     r.map_err(e)
+}
+
+/// The current "Start notes" offer from meeting detection, or null.
+#[tauri::command]
+fn detected_meeting(core: St<'_>) -> Value {
+    detect::payload(&core, core.detect.current().as_ref())
+}
+
+/// Start notes for the detected meeting (the main window gets `meeting-start`) or dismiss it.
+#[tauri::command]
+fn respond_detected_meeting(core: St<'_>, app: tauri::AppHandle, start: bool) {
+    detect::respond(&core, &app, start)
 }
 
 #[tauri::command]
@@ -685,6 +705,7 @@ fn open_privacy_settings(kind: String) -> Res<()> {
     let pane = match kind.as_str() {
         "mic" => "Privacy_Microphone",
         "accessibility" => "Privacy_Accessibility",
+        "calendar" => "Privacy_Calendars",
         _ => "Privacy_ScreenCapture",
     };
     std::process::Command::new("/usr/bin/open").arg(format!("x-apple.systempreferences:com.apple.preference.security?{pane}")).spawn().map_err(e)?;
@@ -754,7 +775,8 @@ pub fn run() {
             }
             app.manage(core.clone());
             dictation::sweep(&root)?;
-            dictation::attach(core.clone(), handle, copy_i);
+            dictation::attach(core.clone(), handle.clone(), copy_i);
+            detect::attach(core.clone(), handle);
 
             let c = core.clone();
             app.on_menu_event(move |app, ev| match ev.id().as_ref() {
@@ -798,7 +820,9 @@ pub fn run() {
             if window.label() != "main" { return; }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 let core = window.state::<Arc<Core>>();
-                if core.db.setting_bool("dictationEnabled", false) || core.capture.try_lock().map_or(true, |s| s.is_some()) {
+                // Dictation and meeting detection need Grain running in the menu bar.
+                let background = core.db.setting_bool("dictationEnabled", false) || core.db.setting_bool("meetingDetection", true);
+                if background || core.capture.try_lock().map_or(true, |s| s.is_some()) {
                     api.prevent_close();
                     let _ = window.hide();
                 } else {
@@ -812,7 +836,7 @@ pub fn run() {
             dictation_status, set_dictation, dictation_history, delete_dictation, clear_dictations, copy_dictation,
             save_manual_note, save_enhanced_note, update_segment, add_mark, list_action_items, set_action_status,
             capture_permissions, request_permission, list_devices, start_recording, audio_test, pause_recording, resume_recording, stop_recording, switch_mic,
-            transcribe_meeting, warm_models, enhance_notes, ask, list_threads, thread_messages, delete_thread, search, reindex_semantic,
+            transcribe_meeting, warm_models, enhance_notes, detected_meeting, respond_detected_meeting, ask, list_threads, thread_messages, delete_thread, search, reindex_semantic,
             list_catalog, recommend, download_model, import_model, rescan_local_models, use_found_model, cancel_download, delete_model, storage, list_templates, save_template, delete_template,
             export_meeting, export_preview, print_window, reveal_data_folder, open_privacy_settings, delete_all_data,
             e2e_say, e2e_report, e2e_file, e2e_exit

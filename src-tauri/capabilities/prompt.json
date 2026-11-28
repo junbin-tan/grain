@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "prompt",
+  "description": "Floating meeting-detected prompt",
+  "windows": ["prompt"],
+  "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"]
+}

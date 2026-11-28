@@ -129,4 +129,5 @@ CSS-only components in `components/bundle.css`, prefixed `gr-`: **Button**, **Ci
 
 - **The name.** grain.com is an existing meeting-recording product. This system is built so the mark and palette carry the identity even if the wordmark changes. Retyping the wordmark in the same style keeps the mark and the tittle idea intact.
 - Fonts are Google-hosted in previews; ship them inside the app bundle.
-- Not designed yet: multi-speaker colours for remote participants (today all are "Them"), calendar and meeting-detection surfaces, marketing site layouts.
+- **Meeting prompt** (app: `MeetingPrompt`): when Grain notices a call it offers to take notes in a floating card, `paper-raised` with a `line` edge and `shadow-raised` (it floats), top right of the screen and above the toasts in the window. A caption says where it was noticed ("Meeting detected in Zoom", "Meeting starting on your calendar"), then the meeting title, a pill *Start notes* button and a dismiss icon. No malt: nothing has been written yet. It never says "Bot joined" and never starts recording by itself.
+- Not designed yet: multi-speaker colours for remote participants (today all are "Them"), an upcoming-meetings list, marketing site layouts.

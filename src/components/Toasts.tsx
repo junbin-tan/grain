@@ -1,10 +1,12 @@
 import { AlertCircle, CheckCircle2, Info, X } from "lucide-react";
 import { useApp } from "../lib/store";
+import { MeetingPrompt } from "./MeetingPrompt";
 
 export function Toasts() {
   const { toasts, dismiss } = useApp();
   return (
     <div className="no-print pointer-events-none fixed top-4 right-4 z-[60] flex w-[360px] flex-col gap-2" aria-live="polite">
+      <MeetingPrompt />
       {toasts.map((t) => {
         const Icon = t.kind === "error" ? AlertCircle : t.kind === "success" ? CheckCircle2 : Info;
         return (

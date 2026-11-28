@@ -48,7 +48,7 @@
 @media (prefers-reduced-motion: reduce) { .animate-pulse-rec, .gr-rec__dot { animation: none !important; } }
 
 html, body, #root { height: 100%; }
-html[data-window="dictation"], html[data-window="dictation"] :is(body, #root) { background: transparent; }
+html[data-window], html[data-window] :is(body, #root) { background: transparent; }
 body {
   margin: 0;
   background: var(--paper);

@@ -601,6 +601,9 @@ async function phase2() {
 export async function run() {
   const t0 = now();
   const phase = (window as any).__grainE2E?.phase;
+  // The runner measures a manual Enhance click and must not see prompts from calls on the test Mac.
+  await invoke("set_setting", { key: "autoEnhance", value: false });
+  await invoke("set_setting", { key: "meetingDetection", value: false });
   await sleep(500);
   if (phase === "2") await phase2();
   else if (phase === "models") await modelsOnly();

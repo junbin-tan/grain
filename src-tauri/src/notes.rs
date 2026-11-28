@@ -323,7 +323,75 @@ fn parse_json(s: &str) -> Result<Value> {
     serde_json::from_str(t).map_err(|e| anyhow!("The model returned malformed notes ({e}). Try again."))
 }
 
-/// Generate a new enhanced-notes version for a meeting.
+type Stages = Arc<std::sync::Mutex<HashMap<String, Value>>>;
+
+/// Enhance runs in progress: at most one per meeting, and one at a time overall so queued
+/// requests to the single llama-server slot never time out behind another meeting's notes.
+#[derive(Default)]
+pub struct Runs {
+    stages: Stages,
+    turn: tokio::sync::Mutex<()>,
+}
+
+/// Held for the whole run; dropping it frees the meeting for another run.
+pub struct Run(Stages, String);
+
+impl Drop for Run {
+    fn drop(&mut self) {
+        self.0.lock().unwrap().remove(&self.1);
+    }
+}
+
+impl Runs {
+    pub fn begin(&self, meeting_id: &str) -> Result<Run> {
+        let mut s = self.stages.lock().unwrap();
+        if s.contains_key(meeting_id) {
+            bail!("Grain is already writing notes for this meeting.");
+        }
+        s.insert(meeting_id.into(), json!({"stage": "loading", "progress": 0.0}));
+        Ok(Run(self.stages.clone(), meeting_id.into()))
+    }
+
+    /// The running stage, so a page opened mid-run shows progress.
+    pub fn stage(&self, meeting_id: &str) -> Option<Value> {
+        self.stages.lock().unwrap().get(meeting_id).filter(|v| v["stage"] != "done").cloned()
+    }
+
+    fn set(&self, meeting_id: &str, v: Value) {
+        if let Some(s) = self.stages.lock().unwrap().get_mut(meeting_id) {
+            *s = v;
+        }
+    }
+}
+
+/// Below this many characters (spaces aside, so CJK counts fairly) there is nothing to write up.
+const MIN_AUTO_CHARS: usize = 100;
+
+/// Whether to enhance a meeting by itself once its transcript is final. An existing enhanced note
+/// is kept: a new version would also replace the action items and any ticks the user made.
+pub fn auto_enhance_wanted(enabled: bool, llm_ready: bool, has_enhanced: bool, segs: &[Segment], manual: &str) -> bool {
+    let chars: usize = segs.iter().map(|s| s.text.as_str()).chain([manual]).map(|t| t.chars().filter(|c| !c.is_whitespace()).count()).sum();
+    enabled && llm_ready && !has_enhanced && chars >= MIN_AUTO_CHARS
+}
+
+/// Called by the capture finaliser after a clean stop, once the transcript is final.
+/// Skips quietly; only a real failure is reported (as `enhance-status` error).
+pub async fn auto_enhance(core: Arc<Core>, meeting_id: &str) {
+    let db = &core.db;
+    let llm_ready = db.setting_str("llmModel").and_then(|id| db.installed_model(&id).ok().flatten()).is_some_and(|m| m.status == "ready");
+    let has_enhanced = db.latest_note(meeting_id, "enhanced").ok().flatten().is_some();
+    let segs = db.segments(meeting_id).unwrap_or_default();
+    let manual = db.latest_note(meeting_id, "manual").ok().flatten().map(|n| n.content).unwrap_or_default();
+    if !auto_enhance_wanted(db.setting_bool("autoEnhance", true), llm_ready, has_enhanced, &segs, &manual) {
+        return;
+    }
+    let Ok(_run) = core.enhancing.begin(meeting_id) else { return }; // the user already started one
+    if let Err(e) = enhance(core.clone(), meeting_id, None).await {
+        (core.emit)("enhance-status", json!({"meetingId": meeting_id, "stage": "error", "error": e.to_string()}));
+    }
+}
+
+/// Generate a new enhanced-notes version for a meeting. Callers hold a `Run` from `core.enhancing`.
 pub async fn enhance(core: Arc<Core>, meeting_id: &str, template_id: Option<&str>) -> Result<Note> {
     let meeting = core.db.get_meeting(meeting_id)?;
     let segs = core.db.segments(meeting_id)?;
@@ -332,7 +400,18 @@ pub async fn enhance(core: Arc<Core>, meeting_id: &str, template_id: Option<&str
         bail!("There is no transcript or notes to enhance yet.");
     }
     let template = core.db.template(template_id.unwrap_or(&meeting.template_id))?;
-    let status = |stage: &str, progress: f64| (core.emit)("enhance-status", json!({"meetingId": meeting_id, "stage": stage, "progress": progress}));
+    let status = |stage: &str, progress: f64| {
+        let v = json!({"meetingId": meeting_id, "stage": stage, "progress": progress});
+        core.enhancing.set(meeting_id, v.clone());
+        (core.emit)("enhance-status", v);
+    };
+    let _turn = match core.enhancing.turn.try_lock() {
+        Ok(t) => t,
+        Err(_) => {
+            status("queued", 0.0);
+            core.enhancing.turn.lock().await
+        }
+    };
     status("loading", 0.0);
     let ep = core.llm.endpoint(&core, "llm").await?;
     let (lines, index) = number_transcript(&segs);
@@ -464,6 +543,32 @@ mod tests {
         assert!(md.contains("- Moved to Friday [08:25](#t=505000)"));
         assert!(md.contains("*(suggested, not agreed)*"));
         assert!(md.contains("## Open questions"));
+    }
+
+    #[test]
+    fn auto_enhance_skips_when_it_should() {
+        let (segs, _) = fixture();
+        assert!(auto_enhance_wanted(true, true, false, &segs, ""));
+        assert!(!auto_enhance_wanted(false, true, false, &segs, ""), "setting off");
+        assert!(!auto_enhance_wanted(true, false, false, &segs, ""), "no notes model: the manual button stays");
+        assert!(!auto_enhance_wanted(true, true, true, &segs, ""), "already enhanced (e.g. a resumed meeting)");
+        assert!(!auto_enhance_wanted(true, true, false, &[], ""), "nothing to write up");
+        assert!(!auto_enhance_wanted(true, true, false, &segs[..1], "  - ok  "), "trivially short");
+        assert!(auto_enhance_wanted(true, true, false, &[], &"Notes I wrote during the call. ".repeat(5)), "notes alone are enough");
+    }
+
+    #[test]
+    fn one_run_per_meeting() {
+        let runs = Runs::default();
+        let run = runs.begin("m").unwrap();
+        assert!(runs.begin("m").is_err(), "a click during the automatic run does not start a second one");
+        assert!(runs.begin("other").is_ok());
+        runs.set("m", json!({"stage": "writing", "progress": 0.3}));
+        assert_eq!(runs.stage("m").unwrap()["stage"], "writing");
+        runs.set("m", json!({"stage": "done", "progress": 1.0}));
+        assert!(runs.stage("m").is_none(), "a finished run never shows as running");
+        drop(run);
+        assert!(runs.begin("m").is_ok());
     }
 
     #[test]

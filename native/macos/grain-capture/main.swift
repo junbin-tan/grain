@@ -5,9 +5,11 @@
 //
 // Subcommands (all print JSON on stdout):
 //   devices                      list microphones
-//   permissions                  microphone + screen-capture (system audio) status
+//   permissions                  microphone, screen-capture (system audio) and calendar status
 //   request-mic                  prompt for microphone access
 //   request-screen               prompt for screen & system audio access
+//   request-calendar             prompt for calendar access (only when the user turns it on)
+//   calendar                     events on now or in the next 10 minutes (meeting detection)
 //   record --out DIR [--mic UID|default|none] [--system] [--duration SEC]
 //
 // `record` writes DIR/mic.pcm and DIR/system.pcm: raw 16 kHz mono s16le, appended
@@ -19,6 +21,7 @@
 import AVFoundation
 import CoreGraphics
 import CoreMedia
+import EventKit
 import Foundation
 import ScreenCaptureKit
 
@@ -288,7 +291,32 @@ func permissions() -> [String: Any] {
     case .restricted: mic = "restricted"
     default: mic = "not_determined"
     }
-    return ["mic": mic, "screen": CGPreflightScreenCaptureAccess() ? "granted" : "not_granted"]
+    return ["mic": mic, "screen": CGPreflightScreenCaptureAccess() ? "granted" : "not_granted", "calendar": calendarAccess()]
+}
+
+func calendarAccess() -> String {
+    let status = EKEventStore.authorizationStatus(for: .event)
+    switch status {
+    case .notDetermined: return "not_determined"
+    case .restricted: return "restricted"
+    case .denied: return "denied"
+    default: return status.rawValue == 3 ? "granted" : "write_only" // 3: fullAccess (authorized before macOS 14)
+    }
+}
+
+// Title and time name the meeting; URL, location and notes are passed only so Grain can look
+// for a video link. Nothing here is stored or logged.
+func calendarEvents() -> [[String: Any]] {
+    guard calendarAccess() == "granted" else { return [] }
+    let store = EKEventStore()
+    let now = Date()
+    let ms = { (d: Date) in Int(d.timeIntervalSince1970 * 1000) }
+    return store.events(matching: store.predicateForEvents(withStart: now, end: now.addingTimeInterval(600), calendars: nil))
+        .filter { $0.status != .canceled && $0.attendees?.first(where: { $0.isCurrentUser })?.participantStatus != .declined }
+        .map { e in
+            let place = [e.url?.absoluteString, e.location, e.notes].compactMap { $0 }.joined(separator: "\n")
+            return ["id": e.calendarItemIdentifier, "title": e.title ?? "", "start": ms(e.startDate), "end": ms(e.endDate), "allDay": e.isAllDay, "where": String(place.prefix(4000))]
+        }
 }
 
 func devices() -> [[String: Any]] {
@@ -407,6 +435,15 @@ case "request-mic":
 case "request-screen":
     _ = CGRequestScreenCaptureAccess()
     emit(permissions())
+case "request-calendar":
+    let sem = DispatchSemaphore(value: 0)
+    let store = EKEventStore()
+    if #available(macOS 14.0, *) { store.requestFullAccessToEvents { _, _ in sem.signal() } }
+    else { store.requestAccess(to: .event) { _, _ in sem.signal() } }
+    sem.wait()
+    emit(permissions())
+case "calendar":
+    emit(["access": calendarAccess(), "events": calendarEvents()])
 case "record":
     let sem = DispatchSemaphore(value: 0)
     var code: Int32 = 0
@@ -414,6 +451,6 @@ case "record":
     sem.wait()
     exit(code)
 default:
-    FileHandle.standardError.write("usage: grain-capture devices|permissions|request-mic|request-screen|record --out DIR [--mic UID|default|none] [--system] [--duration SEC]\n".data(using: .utf8)!)
+    FileHandle.standardError.write("usage: grain-capture devices|permissions|request-mic|request-screen|request-calendar|calendar|record --out DIR [--mic UID|default|none] [--system] [--duration SEC]\n".data(using: .utf8)!)
     exit(2)
 }

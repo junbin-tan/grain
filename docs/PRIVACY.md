@@ -9,7 +9,7 @@ Everything else is local:
 | Component | Network |
 |---|---|
 | UI (WKWebView) | CSP `connect-src ipc: http://ipc.localhost` and `default-src 'self'`; no remote scripts, fonts or images; links in notes never open |
-| Capture helper | None |
+| Capture helper | None (calendar reads go through EventKit on this Mac) |
 | transcribe.cpp | In-process; none |
 | llama-server | Bound to `127.0.0.1` on a random port, with a random 40-character API key read from a `0600` file (deleted after start-up, so not visible in `ps`), started with `--offline` (no model fetching), `--no-webui`, `--no-mmproj`; stopped after 10 minutes idle and on quit |
 | Telemetry / analytics / updates / crash reporting | None included |
@@ -41,6 +41,14 @@ Grain keeps the last result in memory for **Copy last dictation** in the menu ba
 
 To insert text, Grain uses this Mac's clipboard and sends ⌘V. It restores the previous clipboard contents after the receiving app reads the text, if Grain still owns the clipboard. A newer copy takes precedence. If nothing reads the text within 8 seconds (for example, no text field was focused), the dictated text stays on the clipboard instead. Clipboard formats their owner can no longer provide are not restored. Grain does not use Universal Clipboard for dictation. The receiving app and any clipboard manager can keep their own copies, even after you clear Grain's history.
 
+## Meeting detection
+
+With "Offer to take notes in calls" on (the default), Grain checks every 3 seconds which apps are using the microphone, through CoreAudio. It reads only whether the default microphone is in use and the bundle ids of processes capturing audio (for example `us.zoom.xos`). It never listens to or records that audio, needs no permission, and stores nothing; the app name appears only in the offer.
+
+"Use your calendar" is off until you turn it on in Settings › General, which asks macOS for calendar access. Grain then reads, about once a minute, the events on now or in the next 10 minutes from the calendars on this Mac (including Google, iCloud and Exchange accounts added in System Settings). It reads the title and times, and the URL, location and notes only to look for a video link. Nothing is stored or logged, except the title of a meeting you choose to start, which becomes its title. No calendar service is contacted by Grain.
+
+Grain never starts recording because of a detection. It shows an offer (inside Grain and in a small floating window), and records only when you click Start notes.
+
 ## Retention and deletion
 
 | Action | What is removed |
@@ -60,10 +68,10 @@ Exports are written only to the path you choose in the system save dialog, and t
 - Meeting recording only starts from an explicit action (Record button, ⌘R, or the onboarding "Start my first meeting" followed by Record).
 - While recording, there's a red pulsing indicator in the dock, the title row and the sidebar, plus `● mm:ss` in the macOS menu bar. macOS also shows its own microphone and screen-capture indicators.
 - Closing the window while recording keeps recording, with the menu bar showing it and offering Stop recording.
-- The Record button carries a consent line. Settings › Privacy explains that laws differ (some places require all-party consent). Grain doesn't detect meetings or start automatically.
+- The Record button carries a consent line. Settings › Privacy explains that laws differ (some places require all-party consent). Meeting detection only offers to start notes; recording starts when you click Start notes, never automatically.
 
 ## Security notes
 
 - Subprocesses are spawned with explicit argument vectors (no shell). Device IDs sent to the helper are validated (no newlines).
 - Model files are checked against pinned SHA-256 hashes before use, and partial or corrupt files are never loaded.
-- The main window has core window APIs and the dialog plugin (save/open/message). The dictation pill can only subscribe and unsubscribe to events. Neither window has filesystem or shell permissions.
+- The main window has core window APIs and the dialog plugin (save/open/message). The dictation pill and the meeting prompt can only subscribe and unsubscribe to events (the prompt also calls Grain's own start-or-dismiss command). No window has filesystem or shell permissions.

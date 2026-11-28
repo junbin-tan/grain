@@ -52,7 +52,8 @@ export function MeetingPage({ id, tab: initialTab, at }: { id: string; tab?: Tab
 
   // A transcript without notes usually means Enhance is next: load the model now, not on click.
   useEffect(() => { if (detail && detail.segments.length > 0 && !detail.enhanced) api.warmModels().catch(() => {}); }, [detail?.meeting.id, !!detail?.enhanced, (detail?.segments.length ?? 0) > 0]);
-  const enhanceHook = useEnhance(id, () => { load(); refreshMeetings(); setTab("enhanced"); });
+  // A manual run opens the result; an automatic one only reloads, so typing in My notes isn't interrupted.
+  const enhanceHook = useEnhance(id, detail?.enhancing, () => { load(); refreshMeetings(); });
   // Show the staged progress straight away instead of after the notes are written.
   const enhance = { ...enhanceHook, run: (templateId?: string) => { setTab("enhanced"); return enhanceHook.run(templateId); } };
   const isRecording = recording?.meetingId === id;

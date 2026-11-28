@@ -48,7 +48,7 @@ type Ctx = {
   dismiss: (id: number) => void;
   searchOpen: boolean;
   setSearchOpen: (v: boolean) => void;
-  newMeeting: (startRecording?: boolean) => Promise<void>;
+  newMeeting: (startRecording?: boolean, title?: string) => Promise<void>;
   startRecording: (meetingId: string) => Promise<boolean>;
 };
 
@@ -234,19 +234,22 @@ export function AppProvider({ children }: { children: ReactNode }) {
   );
 
   const newMeeting = useCallback(
-    async (start = false) => {
+    async (start = false, title?: string) => {
       if (recording && start) {
         toast("Already recording a meeting.", "info");
         navigate({ name: "meeting", id: recording.meetingId });
         return;
       }
-      const m = await api.createMeeting();
+      const m = await api.createMeeting(title);
       await refreshMeetings();
       navigate({ name: "meeting", id: m.id, tab: "notes" });
       if (start) await startRecording(m.id);
     },
     [recording, startRecording],
   );
+
+  // "Start notes" on a detected meeting (floating prompt or in-app card): same flow as Record, permissions included.
+  useEffect(() => on<{ title: string }>("meeting-start", ({ title }) => void newMeeting(true, title)), [newMeeting]);
 
   const value = useMemo<Ctx>(
     () => ({ ready, settings, setSetting, hardware, storage, refreshStorage, meetings, refreshMeetings, recording, processing, catalog, refreshCatalog, downloads, route, navigate, back, toasts, toast, dismiss, searchOpen, setSearchOpen, newMeeting, startRecording }),

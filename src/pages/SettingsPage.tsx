@@ -238,6 +238,7 @@ export function SettingsPage({ section: initial }: { section?: string }) {
             <h1 className="title">{SECTIONS.find((s) => s[0] === section)?.[1]}</h1>
 
             {section === "general" && (
+              <>
               <Card>
                 <Row label="Appearance" desc="System follows your Mac's light or dark setting.">
                   <Select label="Appearance" value={settings.theme ?? "system"} onChange={(v) => setSetting("theme", v)} options={[{ value: "system", label: "System" }, { value: "light", label: "Light" }, { value: "dark", label: "Dark" }]} />
@@ -250,6 +251,25 @@ export function SettingsPage({ section: initial }: { section?: string }) {
                 </Row>
                 <Row label="Run setup again" desc="Revisit languages, models and permissions."><Button size="sm" onClick={() => setSetting("onboardingDone", false)}>Open setup</Button></Row>
               </Card>
+              <Card title="Meeting detection">
+                <Row label="Offer to take notes in calls" desc="When Zoom, Teams, Meet, Slack or another call app uses the microphone, Grain offers to start notes. It records only after you click Start notes. Grain stays in the menu bar when you close the window.">
+                  <Toggle label="Offer to take notes in calls" checked={settings.meetingDetection !== false} onChange={(v) => setSetting("meetingDetection", v)} />
+                </Row>
+                <Row label="Use your calendar" desc={perms?.calendar === "denied" ? "Calendar access is off. Allow Grain in System Settings › Privacy & Security › Calendars." : "Names notes after the event that's on now and offers to start a minute before meetings with a video link. Reads the calendars on this Mac, including Google and Exchange accounts added in System Settings. Nothing leaves this Mac."}>
+                  {perms?.calendar === "denied" ? <Button size="sm" onClick={() => api.openPrivacySettings("calendar")}>Open System Settings</Button> : (
+                    <Toggle label="Use your calendar" disabled={settings.meetingDetection === false} checked={settings.meetingCalendar === true && perms?.calendar === "granted"}
+                      onChange={async (v) => {
+                        if (!v) return setSetting("meetingCalendar", false);
+                        try {
+                          const p = perms?.calendar === "granted" ? perms : await api.requestPermission("calendar");
+                          setPerms(p);
+                          if (p.calendar === "granted") await setSetting("meetingCalendar", true);
+                        } catch (e) { toast(String(e), "error"); }
+                      }} />
+                  )}
+                </Row>
+              </Card>
+              </>
             )}
 
             {section === "audio" && (
@@ -329,6 +349,9 @@ export function SettingsPage({ section: initial }: { section?: string }) {
               <>
                 <Card>
                   <Row label="Notes & chat model" desc="Writes enhanced notes and answers in Ask Grain. Runs locally with llama.cpp on the GPU.">{modelSelect("llm", "llmModel")}</Row>
+                  <Row label="Enhance notes after each meeting" desc="When a recording stops and its transcript is ready, Grain writes enhanced notes on this Mac. Meetings that already have enhanced notes keep them.">
+                    <Toggle label="Enhance notes after each meeting" checked={settings.autoEnhance !== false} onChange={(v) => setSetting("autoEnhance", v)} />
+                  </Row>
                 </Card>
                 <Card title="Templates"><Templates /></Card>
               </>

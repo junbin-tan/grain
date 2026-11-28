@@ -70,7 +70,13 @@ export type MeetingDetail = {
   actionItems: ActionItem[];
   marks: Mark[];
   recordings: Recording[];
+  /** Set while enhanced notes are being written (e.g. the automatic run after a meeting). */
+  enhancing: EnhanceStage | null;
 };
+
+export type EnhanceStage = { stage: string; progress: number };
+/** A "Start notes" offer from meeting detection. `app` is null when it came from the calendar alone. */
+export type DetectedMeeting = { title: string; app: string | null; theme: "light" | "dark" | null };
 
 export type CatalogModel = {
   id: string;
@@ -128,7 +134,7 @@ export type Source = { n: number; meetingId: string; meetingTitle: string; meeti
 export type ChatMessage = { id: number; threadId: string; role: "user" | "assistant"; content: string; sources: Source[]; createdAt: number };
 export type SearchHit = { meetingId: string; meetingTitle: string; meetingDate: number; kind: string; refId: number; startMs: number | null; snippet: string; text: string; score: number };
 export type Recommendation = { asr: string[]; llm: string; embed: string; reasons: Record<string, string> };
-export type Permissions = { mic: "granted" | "denied" | "restricted" | "not_determined"; screen: "granted" | "not_granted"; accessibility: "granted" | "not_granted" };
+export type Permissions = { mic: "granted" | "denied" | "restricted" | "not_determined"; screen: "granted" | "not_granted"; accessibility: "granted" | "not_granted"; calendar: "granted" | "denied" | "restricted" | "not_determined" | "write_only" };
 export type DictationStatus = {
   enabled: boolean;
   shortcut: string;
@@ -179,6 +185,8 @@ export const api = {
   transcribeMeeting: (id: string) => invoke<void>("transcribe_meeting", { id }),
   warmModels: () => invoke<void>("warm_models"),
   enhanceNotes: (id: string, templateId?: string) => invoke<Note>("enhance_notes", { id, templateId }),
+  detectedMeeting: () => invoke<DetectedMeeting | null>("detected_meeting"),
+  respondDetectedMeeting: (start: boolean) => invoke<void>("respond_detected_meeting", { start }),
   ask: (question: string, threadId?: string | null, meetingId?: string | null) => invoke<{ threadId: string; message: ChatMessage }>("ask", { question, threadId, meetingId }),
   listThreads: (meetingId?: string | null) => invoke<{ id: string; meetingId: string | null; title: string; createdAt: number }[]>("list_threads", { meetingId }),
   threadMessages: (threadId: string) => invoke<ChatMessage[]>("thread_messages", { threadId }),
