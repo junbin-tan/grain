@@ -42,6 +42,14 @@ pub struct Endpoint {
     pub key: String,
     pub ctx: u32,
     pub model_id: String,
+    log: PathBuf,
+}
+
+/// Last few lines of a server's log, to explain a failure.
+fn log_tail(log: &PathBuf) -> String {
+    let t = std::fs::read_to_string(log).unwrap_or_default();
+    let lines: Vec<&str> = t.lines().filter(|l| !l.trim().is_empty()).collect();
+    lines[lines.len().saturating_sub(3)..].join("\n")
 }
 
 fn free_port() -> Result<u16> {
@@ -81,7 +89,7 @@ impl LlmManager {
             let alive = matches!(s.child.try_wait(), Ok(None));
             if alive && s.model_path == path && s.ctx == ctx {
                 s.last_used = Instant::now();
-                return Ok(Endpoint { base: s.base.clone(), key: s.key.clone(), ctx: s.ctx, model_id: id });
+                return Ok(Endpoint { base: s.base.clone(), key: s.key.clone(), ctx: s.ctx, model_id: id, log: core.paths.root.join(format!("llama-{role}.log")) });
             }
             let _ = s.child.kill().await;
             servers.remove(role);
@@ -104,18 +112,22 @@ impl LlmManager {
             .args(["--host", "127.0.0.1", "--port", &port.to_string()])
             .arg("--api-key-file").arg(&key_file)
             .args(["-c", &ctx.to_string(), "-ngl", "999", "-fa", "auto", "--parallel", "1"])
-            .args(["--no-webui", "--offline", "--no-mmproj", "--log-disable"]);
+            // --cache-ram 0: the default 8 GB prompt cache grew the process past 7 GB across notes calls.
+            .args(["--no-webui", "--offline", "--no-mmproj", "--cache-ram", "0"]);
         if role == "embed" {
             cmd.args(["--embedding", "--pooling", "last", "-ub", "4096", "-b", "4096"]);
         } else {
             cmd.args(["--jinja", "--reasoning", "off"]);
         }
-        let mut child = cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).kill_on_drop(true).spawn().context("Could not start the local AI runtime")?;
+        // Load info and errors only (no prompts at default verbosity); truncated on each launch.
+        let log = core.paths.root.join(format!("llama-{role}.log"));
+        let log_file = std::fs::File::create(&log)?;
+        let mut child = cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(log_file).kill_on_drop(true).spawn().context("Could not start the local AI runtime")?;
         let base = format!("http://127.0.0.1:{port}");
         let started = Instant::now();
         loop {
             if let Ok(Some(st)) = child.try_wait() {
-                bail!("The local AI runtime exited while loading the model ({st}). The model may be too large for available memory.");
+                bail!("The local AI runtime exited while loading the model ({st}). The model may be too large for available memory.\n{}", log_tail(&log));
             }
             if let Ok(r) = self.http.get(format!("{base}/health")).send().await {
                 if r.status().is_success() {
@@ -131,7 +143,7 @@ impl LlmManager {
         let _ = std::fs::remove_file(&key_file); // read at startup; no need to keep it on disk
         (core.emit)("llm-status", json!({"state": "ready", "role": role, "model": name, "loadSeconds": started.elapsed().as_secs_f64()}));
         servers.insert(role, Server { model_path: path, base: base.clone(), key: key.clone(), ctx, child, last_used: Instant::now() });
-        Ok(Endpoint { base, key, ctx, model_id: id })
+        Ok(Endpoint { base, key, ctx, model_id: id, log })
     }
 
     /// Load the notes and embedding models ahead of use (e.g. after a recording ends), so the
@@ -159,6 +171,12 @@ impl LlmManager {
         }
     }
 
+    async fn touch(&self, base: &str) {
+        if let Some(s) = self.servers.lock().await.values_mut().find(|s| s.base == base) {
+            s.last_used = Instant::now();
+        }
+    }
+
     pub async fn stop_all(&self) {
         let mut servers = self.servers.lock().await;
         for (_, mut s) in servers.drain() {
@@ -180,11 +198,21 @@ impl LlmManager {
         if let Some(s) = schema {
             body["response_format"] = json!({"type": "json_schema", "json_schema": {"name": "output", "strict": true, "schema": s}});
         }
-        let resp = self.http.post(format!("{}/v1/chat/completions", ep.base)).bearer_auth(&ep.key).json(&body).timeout(Duration::from_secs(900)).send().await.context("Local AI runtime is not responding")?;
+        self.touch(&ep.base).await; // the idle reaper must not stop a server mid-request
+        let sent = self.http.post(format!("{}/v1/chat/completions", ep.base)).bearer_auth(&ep.key).json(&body).timeout(IDLE_STOP - Duration::from_secs(30)).send().await;
+        self.touch(&ep.base).await;
+        let resp = match sent {
+            Ok(r) => r,
+            Err(e) if e.is_timeout() => bail!("The notes model took too long to respond. Try again, or choose a smaller model in Models."),
+            Err(e) => return Err(anyhow!("Local AI runtime is not responding ({e}).\n{}", log_tail(&ep.log))),
+        };
         let status = resp.status();
         let v: Value = resp.json().await?;
         if !status.is_success() {
             bail!("Local AI error: {}", v["error"]["message"].as_str().unwrap_or(&v.to_string()));
+        }
+        if schema.is_some() && v["choices"][0]["finish_reason"] == "length" {
+            bail!("The notes model ran out of room before finishing. Try again, or choose another model in Models.");
         }
         Ok(strip_think(v["choices"][0]["message"]["content"].as_str().unwrap_or_default()))
     }

@@ -15,8 +15,12 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::Arc;
 
+/// Output tokens kept free for the final notes. 2,400 was too few: notes were cut off mid-JSON.
+const OUT_TOKENS: u32 = 3600;
+
 fn evidence_schema() -> Value {
-    json!({"type": "array", "items": {"type": "integer"}})
+    // At most 3 (all that render): unbounded lists ran to 134 line numbers and used up the output.
+    list(json!({"type": "integer"}), 3)
 }
 
 fn item_schema(field: &str) -> Value {
@@ -33,18 +37,23 @@ fn action_schema() -> Value {
         "required": ["task", "owner", "deadline", "type", "evidence"]})
 }
 
+/// Array of at most `n` items. The caps bound the output so the notes always finish within OUT_TOKENS.
+fn list(items: Value, n: u32) -> Value {
+    json!({"type": "array", "items": items, "maxItems": n})
+}
+
 pub fn final_schema() -> Value {
     json!({"type": "object", "additionalProperties": false,
         "properties": {
             "title": {"type": "string"},
             "summary": {"type": "string"},
-            "sections": {"type": "array", "items": {"type": "object", "additionalProperties": false,
-                "properties": {"heading": {"type": "string"}, "points": {"type": "array", "items": item_schema("text")}},
-                "required": ["heading", "points"]}},
-            "decisions": {"type": "array", "items": item_schema("text")},
-            "action_items": {"type": "array", "items": action_schema()},
-            "open_questions": {"type": "array", "items": {"type": "string"}},
-            "follow_ups": {"type": "array", "items": {"type": "string"}}
+            "sections": list(json!({"type": "object", "additionalProperties": false,
+                "properties": {"heading": {"type": "string"}, "points": list(item_schema("text"), 6)},
+                "required": ["heading", "points"]}), 6),
+            "decisions": list(item_schema("text"), 8),
+            "action_items": list(action_schema(), 12),
+            "open_questions": list(json!({"type": "string"}), 5),
+            "follow_ups": list(json!({"type": "string"}), 5)
         },
         "required": ["title", "summary", "sections", "decisions", "action_items", "open_questions", "follow_ups"]})
 }
@@ -52,10 +61,10 @@ pub fn final_schema() -> Value {
 fn map_schema() -> Value {
     json!({"type": "object", "additionalProperties": false,
         "properties": {
-            "key_points": {"type": "array", "items": item_schema("text")},
-            "decisions": {"type": "array", "items": item_schema("text")},
-            "action_items": {"type": "array", "items": action_schema()},
-            "open_questions": {"type": "array", "items": {"type": "string"}}
+            "key_points": list(item_schema("text"), 10),
+            "decisions": list(item_schema("text"), 6),
+            "action_items": list(action_schema(), 8),
+            "open_questions": list(json!({"type": "string"}), 4)
         },
         "required": ["key_points", "decisions", "action_items", "open_questions"]})
 }
@@ -99,7 +108,7 @@ pub fn number_transcript(segs: &[Segment]) -> (Vec<String>, HashMap<i64, i64>) {
 
 fn system_prompt(template: &str, user_name: Option<&str>) -> String {
     let who = user_name.filter(|n| !n.trim().is_empty()).map(|n| format!("\nThe user (\"Me\") is called {n}.")).unwrap_or_default();
-    format!("You turn a meeting transcript and the user's rough notes into clear, accurate meeting notes.\n{RULES}{who}\nIn summaries and bullet points, refer to \"Me\" as \"you\"; keep owner fields as labels.\nNote style for this meeting: {template}\nReturn JSON only.")
+    format!("You turn a meeting transcript and the user's rough notes into clear, accurate meeting notes.\n{RULES}{who}\nIn summaries and bullet points, refer to \"Me\" as \"you\"; keep owner fields as labels.\nNote style for this meeting: {template}\nReturn JSON only, matching this schema: {}", final_schema())
 }
 
 /// Normalised words for evidence checks.
@@ -333,14 +342,14 @@ pub async fn enhance(core: Arc<Core>, meeting_id: &str, template_id: Option<&str
     let header = format!("Meeting title: {}\nDate: {date}\n\n<user_notes>\n{}\n</user_notes>\n", meeting.title, if manual.trim().is_empty() { "(none)" } else { manual.trim() });
 
     let full = lines.join("\n");
-    let reserve = 2600 + core.llm.count_tokens(&ep, &format!("{system}{header}")).await? as u32;
+    let reserve = OUT_TOKENS + 200 + core.llm.count_tokens(&ep, &format!("{system}{header}")).await? as u32;
     let budget = ep.ctx.saturating_sub(reserve) as usize;
     let tokens = if full.is_empty() { 0 } else { core.llm.count_tokens(&ep, &full).await? };
 
     let raw = if tokens <= budget {
         status("writing", 0.3);
         let user = format!("{header}\n<transcript>\n{}\n</transcript>", if full.is_empty() { "(no transcript)" } else { &full });
-        core.llm.chat(&ep, &[json!({"role":"system","content":system}), json!({"role":"user","content":user})], Some(&final_schema()), 2400).await?
+        core.llm.chat(&ep, &[json!({"role":"system","content":system}), json!({"role":"user","content":user})], Some(&final_schema()), OUT_TOKENS).await?
     } else {
         // Map: windows of transcript lines sized to the context budget.
         let per_line = tokens as f64 / lines.len().max(1) as f64;
@@ -350,7 +359,8 @@ pub async fn enhance(core: Arc<Core>, meeting_id: &str, template_id: Option<&str
         for (i, w) in windows.iter().enumerate() {
             status("reading", i as f64 / windows.len() as f64 * 0.7);
             let user = format!("{header}\nThis is part {} of {} of a long meeting. Extract facts from this part only.\n<transcript>\n{}\n</transcript>", i + 1, windows.len(), w.join("\n"));
-            let sys = format!("You extract key facts from part of a meeting transcript.\n{RULES}\nReturn JSON only.");
+            // Small models cite better when the schema is in the prompt too (it is also enforced).
+            let sys = format!("You extract key facts from part of a meeting transcript.\n{RULES}\nReturn JSON only, matching this schema: {}", map_schema());
             let out = core.llm.chat(&ep, &[json!({"role":"system","content":sys}), json!({"role":"user","content":user})], Some(&map_schema()), 1800).await?;
             partials.push(parse_json(&out)?);
         }
@@ -363,7 +373,7 @@ pub async fn enhance(core: Arc<Core>, meeting_id: &str, template_id: Option<&str
         let user = format!(
             "{header}\nThe meeting was too long to read at once. Below are facts extracted from each part, with [#n] transcript line numbers as evidence. Merge them into one set of notes: remove duplicates, resolve contradictions in favour of later statements (note them in open_questions), and keep the evidence numbers.\n<facts>\n{facts}\n</facts>"
         );
-        core.llm.chat(&ep, &[json!({"role":"system","content":system}), json!({"role":"user","content":user})], Some(&final_schema()), 2400).await?
+        core.llm.chat(&ep, &[json!({"role":"system","content":system}), json!({"role":"user","content":user})], Some(&final_schema()), OUT_TOKENS).await?
     };
     status("checking", 0.9);
     let parsed = parse_json(&raw)?;

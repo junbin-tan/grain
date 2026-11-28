@@ -103,9 +103,9 @@ impl Core {
         self.db.get_setting(key).ok().flatten().and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default()
     }
 
-    /// Pick up models already on this Mac without being asked: every verified catalogue
-    /// match, plus the largest found notes model that fits in memory if Grain has none.
-    /// Never downloads. Models the user deleted from Grain are not picked up again.
+    /// Pick up verified catalogue models already on this Mac without being asked.
+    /// Other notes models are only listed: silently adopting the largest one (a 12B) made
+    /// notes slow and fail. Never downloads. Models the user deleted from Grain are not picked up again.
     pub async fn adopt_found(self: &Arc<Self>, found: &[local::Found]) {
         let skip = self.strings("notAdopted");
         let ready = |id: &str| self.db.installed_model(id).ok().flatten().is_some_and(|m| m.status == "ready");
@@ -123,22 +123,6 @@ impl Core {
             if let Ok(m) = self.downloads.download(&self.db, &self.paths.models, &id, f.quant.as_deref(), found, true, &self.emit).await {
                 activate_model(self, &m.role, &m.id, false).await;
             }
-        }
-        if self.db.installed_models().unwrap_or_default().iter().any(|m| m.role == "llm" && m.status == "ready") {
-            return;
-        }
-        let max = (hardware::total_ram_gb() * 0.4 * 1_073_741_824.0) as u64; // leave room for speech and the OS
-        // Unverified files are only picked up silently when they are the user's own: another account
-        // on this Mac can write /Users/Shared. Others stay listed for the user to choose.
-        use std::os::unix::fs::MetadataExt;
-        let me = std::fs::metadata(&self.paths.root).map(|m| m.uid()).ok();
-        let mine = |p: &str| std::fs::metadata(p).ok().map(|m| m.uid()) == me && me.is_some();
-        let Some(f) = found.iter().filter(|f| f.model_id.is_none() && f.role.as_deref() == Some("llm") && f.size <= max && !skip.contains(&f.path) && mine(&f.path)).max_by_key(|f| f.size).cloned() else { return };
-        let c = self.clone();
-        let r = tokio::task::spawn_blocking(move || models::import_as(&c.db, &c.paths.models, "llm", Path::new(&f.path), Some(&f.source))).await;
-        if let Ok(Ok(m)) = r {
-            activate_model(self, "llm", &m.id, false).await;
-            (self.emit)("local-models", json!({"adopted": m.id}));
         }
     }
 

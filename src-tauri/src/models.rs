@@ -210,7 +210,7 @@ pub fn recommend(languages: &[String], ram_gb: f64) -> Recommendation {
         reasons.insert("whisper-large-v3-turbo".into(), "Broadest language coverage".into());
         asr.push("whisper-medium");
     }
-    let llm = if ram_gb >= 12.0 { "qwen3-4b-instruct-2507" } else { "qwen3-1.7b" };
+    let llm = if ram_gb >= 12.0 { "qwen3-4b-instruct-2507" } else { "qwen3.5-2b" };
     reasons.insert(llm.into(), if ram_gb >= 12.0 { "Good notes quality for this Mac's memory".into() } else { "Fits in limited memory".into() });
     Recommendation { asr: asr.into_iter().map(String::from).collect(), llm: llm.into(), embed: "qwen3-embedding-0.6b".into(), reasons }
 }
@@ -623,7 +623,8 @@ mod tests {
         assert_eq!(recommend(&["en".into(), "ms".into()], 24.0).asr[0], "Qwen3-ASR-1.7B");
         assert_eq!(recommend(&["fr".into()], 16.0).asr[0], "parakeet-ultra");
         assert_eq!(recommend(&["sw".into()], 16.0).asr[0], "whisper-large-v3-turbo");
-        assert_eq!(recommend(&[], 8.0).llm, "qwen3-1.7b");
+        assert_eq!(recommend(&[], 8.0).llm, "qwen3.5-2b");
+        assert_eq!(recommend(&[], 24.0).llm, "qwen3-4b-instruct-2507");
         // every recommendation exists in the catalog
         for langs in [vec!["en"], vec!["zh"], vec!["fr"], vec!["sw"]] {
             let r = recommend(&langs.iter().map(|s| s.to_string()).collect::<Vec<_>>(), 16.0);

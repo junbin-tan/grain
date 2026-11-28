@@ -48,7 +48,8 @@ Published per-language FLEURS error rates from transcribe.cpp are shown as grade
 
 | Model | File | Context used | Status |
 |---|---|---|---|
-| Qwen3-4B-Instruct-2507 | Q4_K_M, 2.5 GB | 16k (8k under 16 GB RAM) | **Tested**: notes 12.4 s for a 1-minute meeting; map-reduce over 54 segments at 4k context 29.4 s; Ask answers 1.8–5.1 s |
+| Qwen3-4B-Instruct-2507 | Q4_K_M, 2.5 GB | 16k (8k under 16 GB RAM) | **Tested**: notes 12.4 s for a 1-minute meeting; map-reduce over 54 segments at 4k context 29.4 s; a real 16-minute meeting (333 segments) at 8k context, 4 windows: 124 s; Ask answers 1.8–5.1 s |
+| Qwen3.5-2B | Q4_K_M, 1.3 GB | 8k, thinking off | **Tested**: the same 333-segment meeting in 47–61 s. Finishes reliably, but on long meetings it labels transcript lines as decisions and often drops citations in the merge pass |
 | Qwen3-Embedding-0.6B | Q8_0, 639 MB | 8k, last-token pooling | **Tested**: semantic index (9–10 chunks) and retrieval |
 | Qwen3.5-4B | Q4_K_M, 2.7 GB | 16k, thinking off | Supported, not evaluated |
 | Qwen3-1.7B | Q4_K_M, 1.1 GB | 8k, thinking off | Supported, not evaluated |
