@@ -165,6 +165,7 @@ export function SettingsPage({ section: initial }: { section?: string }) {
   const [section, setSection] = useState(initial ?? "general");
   const [devices, setDevices] = useState<Device[]>([]);
   const [perms, setPerms] = useState<Permissions | null>(null);
+  const calendarDenied = perms?.calendar === "denied" || perms?.calendar === "write_only"; // write-only can't read events: same fix in System Settings
   const [templates, setTemplates] = useState<Template[]>([]);
   const [indexing, setIndexing] = useState(false);
   const [dictation, setDictation] = useState<DictationStatus | null>(null);
@@ -255,8 +256,8 @@ export function SettingsPage({ section: initial }: { section?: string }) {
                 <Row label="Offer to take notes in calls" desc="When Zoom, Teams, Meet, Slack or another call app uses the microphone, Grain offers to start notes. It records only after you click Start notes. Grain stays in the menu bar when you close the window.">
                   <Toggle label="Offer to take notes in calls" checked={settings.meetingDetection !== false} onChange={(v) => setSetting("meetingDetection", v)} />
                 </Row>
-                <Row label="Use your calendar" desc={perms?.calendar === "denied" ? "Calendar access is off. Allow Grain in System Settings › Privacy & Security › Calendars." : "Names notes after the event that's on now and offers to start a minute before meetings with a video link. Reads the calendars on this Mac, including Google and Exchange accounts added in System Settings. Nothing leaves this Mac."}>
-                  {perms?.calendar === "denied" ? <Button size="sm" onClick={() => api.openPrivacySettings("calendar")}>Open System Settings</Button> : (
+                <Row label="Use your calendar" desc={calendarDenied ? "Calendar access is off. Allow Grain in System Settings › Privacy & Security › Calendars." : "Names notes after the event that's on now and offers to start a minute before meetings with a video link. Reads the calendars on this Mac, including Google and Exchange accounts added in System Settings. Nothing leaves this Mac."}>
+                  {calendarDenied ? <Button size="sm" onClick={() => api.openPrivacySettings("calendar")}>Open System Settings</Button> : (
                     <Toggle label="Use your calendar" disabled={settings.meetingDetection === false} checked={settings.meetingCalendar === true && perms?.calendar === "granted"}
                       onChange={async (v) => {
                         if (!v) return setSetting("meetingCalendar", false);

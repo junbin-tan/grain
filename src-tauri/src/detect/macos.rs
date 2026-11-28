@@ -68,18 +68,18 @@ fn input_processes() -> Option<Vec<String>> {
     )
 }
 
-/// Bundle ids of whatever is capturing from the microphone now. Grain's own helper shows up as
-/// `computer.grain.capture`, which is not a meeting app. Before macOS 14.2 the frontmost app is
-/// assumed to be the one, unless Grain itself holds the microphone.
+/// Bundle ids of whatever is capturing from any microphone now. Grain's own helper shows up as
+/// `computer.grain.capture`, which is not a meeting app. Before macOS 14.2 there are no process
+/// objects: when the default input is busy the frontmost app is assumed, unless Grain holds it.
 pub fn mic_users(grain_busy: bool) -> Vec<String> {
-    if !default_input_running() {
+    // Process objects cover every input device, so a call on a headset mic is seen too.
+    if let Some(list) = input_processes() {
+        return list;
+    }
+    if grain_busy || !default_input_running() {
         return vec![];
     }
-    match input_processes() {
-        Some(list) => list,
-        None if !grain_busy => NSWorkspace::sharedWorkspace().frontmostApplication().and_then(|a| a.bundleIdentifier()).map(|b| b.to_string()).into_iter().collect(),
-        None => vec![],
-    }
+    NSWorkspace::sharedWorkspace().frontmostApplication().and_then(|a| a.bundleIdentifier()).map(|b| b.to_string()).into_iter().collect()
 }
 
 /// Top right of the display under the mouse, like a notification, without activating Grain.

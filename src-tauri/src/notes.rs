@@ -385,14 +385,28 @@ pub async fn auto_enhance(core: Arc<Core>, meeting_id: &str) {
     if !auto_enhance_wanted(db.setting_bool("autoEnhance", true), llm_ready, has_enhanced, &segs, &manual) {
         return;
     }
-    let Ok(_run) = core.enhancing.begin(meeting_id) else { return }; // the user already started one
-    if let Err(e) = enhance(core.clone(), meeting_id, None).await {
-        (core.emit)("enhance-status", json!({"meetingId": meeting_id, "stage": "error", "error": e.to_string()}));
-    }
+    let _ = run(core, meeting_id, None, true).await; // refused if the user already started one
 }
 
-/// Generate a new enhanced-notes version for a meeting. Callers hold a `Run` from `core.enhancing`.
+/// Generate a new enhanced-notes version for a meeting (the Enhance button).
 pub async fn enhance(core: Arc<Core>, meeting_id: &str, template_id: Option<&str>) -> Result<Note> {
+    run(core, meeting_id, template_id, false).await
+}
+
+/// Every run goes through here: one per meeting, failures reported as `enhance-status` error.
+/// A refused second run reports nothing, so the running one keeps its progress on screen.
+async fn run(core: Arc<Core>, meeting_id: &str, template_id: Option<&str>, auto: bool) -> Result<Note> {
+    let guard = core.enhancing.begin(meeting_id)?;
+    let r = write(core.clone(), meeting_id, template_id, auto).await;
+    drop(guard);
+    // A meeting deleted while its notes were being written needs no error.
+    if let (Err(err), true) = (&r, !auto || core.db.get_meeting(meeting_id).is_ok()) {
+        (core.emit)("enhance-status", json!({"meetingId": meeting_id, "stage": "error", "error": err.to_string(), "auto": auto}));
+    }
+    r
+}
+
+async fn write(core: Arc<Core>, meeting_id: &str, template_id: Option<&str>, auto: bool) -> Result<Note> {
     let meeting = core.db.get_meeting(meeting_id)?;
     let segs = core.db.segments(meeting_id)?;
     let manual = core.db.latest_note(meeting_id, "manual")?.map(|n| n.content).unwrap_or_default();
@@ -401,7 +415,7 @@ pub async fn enhance(core: Arc<Core>, meeting_id: &str, template_id: Option<&str
     }
     let template = core.db.template(template_id.unwrap_or(&meeting.template_id))?;
     let status = |stage: &str, progress: f64| {
-        let v = json!({"meetingId": meeting_id, "stage": stage, "progress": progress});
+        let v = json!({"meetingId": meeting_id, "stage": stage, "progress": progress, "auto": auto});
         core.enhancing.set(meeting_id, v.clone());
         (core.emit)("enhance-status", v);
     };

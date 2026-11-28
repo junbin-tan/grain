@@ -26,6 +26,10 @@ const LEAD_MS: i64 = 60_000;
 const LATE_MS: i64 = 5 * 60_000;
 /// An event this close to starting can name a call that is already using the microphone.
 const TITLE_LEAD_MS: i64 = 5 * 60_000;
+/// A call app must hold the microphone this long before it is offered (a device test or a
+/// voice-search click is shorter).
+const HOLD_MS: i64 = 3_000;
+const CALENDAR_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Meeting apps by bundle id (matched with its helpers, e.g. `com.google.Chrome.helper`): name, title.
 const APPS: &[(&str, &str, &str)] = &[
@@ -76,15 +80,19 @@ pub struct Event {
     pub all_day: bool,
     #[serde(default, rename = "where")]
     pub place: String,
+    /// Has other people invited. Only events with a video link or attendees name a call.
+    #[serde(default)]
+    pub attendees: bool,
 }
 
 fn key(e: &Event) -> String {
     format!("cal:{}:{}", e.id, e.start)
 }
 
-/// The event a call happening now belongs to: on now or about to start, video links first.
+/// The meeting a call happening now belongs to: on now or about to start, video links first.
+/// A "Focus time" block (no link, nobody invited) never names a call.
 pub fn current_event(events: &[Event], now: i64) -> Option<&Event> {
-    events.iter().filter(|e| !e.all_day && e.start <= now + TITLE_LEAD_MS && e.end > now).min_by_key(|e| (!has_video_link(&e.place), (e.start - now).abs()))
+    events.iter().filter(|e| !e.all_day && (e.attendees || has_video_link(&e.place)) && e.start <= now + TITLE_LEAD_MS && e.end > now).min_by_key(|e| (!has_video_link(&e.place), (e.start - now).abs()))
 }
 
 /// An event with a video link starting within a minute (or a few minutes ago): worth an offer on its own.
@@ -106,6 +114,8 @@ pub struct Prompt {
 pub struct Debounce {
     prompt: Option<Prompt>,
     seen: HashMap<&'static str, i64>,
+    /// When each app present this tick started holding the microphone (for `HOLD_MS`).
+    first: HashMap<&'static str, i64>,
     handled: HashSet<String>,
     active: Vec<String>,
 }
@@ -116,7 +126,9 @@ impl Debounce {
         let before = self.prompt.clone();
         for (name, _) in apps {
             self.seen.insert(name, now);
+            self.first.entry(name).or_insert(now);
         }
+        self.first.retain(|a, _| apps.iter().any(|(name, _)| name == a));
         let ended: Vec<&'static str> = self.seen.iter().filter(|(_, t)| now - **t > GRACE_MS).map(|(a, _)| *a).collect();
         for a in ended {
             self.seen.remove(a);
@@ -134,7 +146,7 @@ impl Debounce {
         } else if live.is_empty() {
             self.prompt = None;
         } else if self.prompt.is_none() {
-            let app = apps.iter().find(|(name, _)| !self.handled.contains(&format!("mic:{name}")));
+            let app = apps.iter().find(|(name, _)| !self.handled.contains(&format!("mic:{name}")) && now - self.first[name] >= HOLD_MS);
             let event = starting.filter(|e| !self.handled.contains(&key(e)));
             if app.is_some() || event.is_some() {
                 let title = current.or(event).map(|e| e.title.trim().to_string()).filter(|t| !t.is_empty());
@@ -142,6 +154,11 @@ impl Debounce {
             }
         }
         (self.prompt != before).then(|| self.prompt.clone())
+    }
+
+    /// Detection turned off: forget everything. True when an offer was showing.
+    pub fn clear(&mut self) -> bool {
+        std::mem::take(self).prompt.is_some()
     }
 
     /// The user clicked Start notes or dismissed: don't offer anything going on now again.
@@ -169,9 +186,18 @@ pub fn payload(core: &Core, prompt: Option<&Prompt>) -> Value {
 
 fn show(core: &Core, app: &tauri::AppHandle, prompt: Option<&Prompt>) {
     (core.emit)("meeting-detected", payload(core, prompt));
-    // Inside Grain the in-app card is enough; the floating one is for when you're in the call app.
     let focused = app.get_webview_window("main").and_then(|w| w.is_focused().ok()).unwrap_or(false);
-    if prompt.is_some() && !focused {
+    place(app, prompt.is_some(), focused);
+}
+
+/// Grain's main window gained or lost focus: move the offer between the in-app card and the floating one.
+pub fn main_focused(core: &Core, app: &tauri::AppHandle, focused: bool) {
+    place(app, core.detect.current().is_some(), focused);
+}
+
+fn place(app: &tauri::AppHandle, offer: bool, main_focused: bool) {
+    // Inside Grain the in-app card is enough; the floating one is for when you're in the call app.
+    if offer && !main_focused {
         macos::show_prompt(app);
     } else {
         macos::hide_prompt(app);
@@ -203,20 +229,23 @@ pub fn attach(core: Arc<Core>, app: tauri::AppHandle) {
             let on = db.setting_bool("meetingDetection", true) && db.setting_bool("onboardingDone", false);
             if on && db.setting_bool("meetingCalendar", false) {
                 if fetched.is_none_or(|t| t.elapsed() >= CALENDAR_EVERY) {
-                    events = crate::capture::calendar_events().await.unwrap_or_default();
+                    // A slow EventKit must not hold up mic detection.
+                    events = tokio::time::timeout(CALENDAR_TIMEOUT, crate::capture::calendar_events()).await.ok().and_then(Result::ok).unwrap_or_default();
                     fetched = Some(Instant::now());
                 }
             } else {
                 events.clear();
                 fetched = None;
             }
-            let apps: Vec<(&str, &str)> = if on {
-                let grain_busy = core.dictation.busy();
-                let bundles = tokio::task::spawn_blocking(move || macos::mic_users(grain_busy)).await.unwrap_or_default();
-                bundles.iter().filter_map(|b| meeting_app(b)).collect()
-            } else {
-                vec![]
-            };
+            if !on {
+                if core.detect.0.lock().unwrap().clear() {
+                    show(&core, &app, None);
+                }
+                continue;
+            }
+            let grain_busy = core.dictation.busy();
+            let bundles = tokio::task::spawn_blocking(move || macos::mic_users(grain_busy)).await.unwrap_or_default();
+            let apps: Vec<(&str, &str)> = bundles.iter().filter_map(|b| meeting_app(b)).collect();
             let recording = core.capture.lock().await.is_some();
             let changed = core.detect.0.lock().unwrap().tick(chrono::Utc::now().timestamp_millis(), recording, &apps, &events);
             if let Some(p) = changed {
@@ -231,7 +260,7 @@ mod tests {
     use super::*;
 
     fn ev(id: &str, start: i64, end: i64, place: &str) -> Event {
-        Event { id: id.into(), title: format!("Event {id}"), start, end, all_day: false, place: place.into() }
+        Event { id: id.into(), title: format!("Event {id}"), start, end, all_day: false, place: place.into(), attendees: false }
     }
 
     #[test]
@@ -269,7 +298,9 @@ mod tests {
         assert_eq!(starting_event(&events, now).map(|e| e.id.as_str()), Some("sync"));
         assert_eq!(starting_event(&events, now - 2 * 60_000).map(|e| e.id.as_str()), None, "too early to offer");
         assert_eq!(starting_event(&events, now + 6 * 60_000).map(|e| e.id.as_str()), None, "too late to offer");
-        assert_eq!(current_event(&events[..1], now).map(|e| e.id.as_str()), Some("lunch"));
+        assert_eq!(current_event(&events[..1], now).map(|e| e.id.as_str()), None, "no link, nobody invited: never names a call");
+        let invited = [Event { attendees: true, ..events[0].clone() }];
+        assert_eq!(current_event(&invited, now).map(|e| e.id.as_str()), Some("lunch"));
         assert!(current_event(&events[3..], now).is_none(), "all-day events never name a call");
     }
 
@@ -279,7 +310,8 @@ mod tests {
     fn offers_a_call_once_and_again_after_it_ends() {
         let mut d = Debounce::default();
         assert_eq!(d.tick(0, false, &[], &[]), None);
-        let shown = d.tick(3_000, false, &[ZOOM], &[]).flatten().unwrap();
+        assert_eq!(d.tick(3_000, false, &[ZOOM], &[]), None, "held for less than HOLD_MS");
+        let shown = d.tick(6_000, false, &[ZOOM], &[]).flatten().unwrap();
         assert_eq!(shown, Prompt { title: "Zoom meeting".into(), app: Some("Zoom".into()) });
         assert_eq!(d.tick(6_000, false, &[ZOOM], &[]), None, "no change while shown");
         assert!(d.respond().is_some());
@@ -289,17 +321,31 @@ mod tests {
         assert_eq!(d.tick(50_000, false, &[ZOOM], &[]), None);
         // The call ends; the next one is offered.
         assert_eq!(d.tick(200_000, false, &[], &[]), None);
-        assert!(d.tick(203_000, false, &[ZOOM], &[]).flatten().is_some());
+        assert_eq!(d.tick(203_000, false, &[ZOOM], &[]), None);
+        assert!(d.tick(206_000, false, &[ZOOM], &[]).flatten().is_some());
+    }
+
+    #[test]
+    fn a_quick_mic_probe_is_not_a_call() {
+        let mut d = Debounce::default();
+        assert_eq!(d.tick(0, false, &[ZOOM], &[]), None);
+        assert_eq!(d.tick(3_000, false, &[], &[]), None, "let go within one tick");
+        assert_eq!(d.tick(6_000, false, &[ZOOM], &[]), None, "the hold starts again");
+        assert!(d.tick(9_000, false, &[ZOOM], &[]).flatten().is_some());
+        assert!(d.clear(), "turning detection off drops the offer");
+        assert_eq!(d.tick(12_000, false, &[ZOOM], &[]), None, "and the hold starts again after it");
     }
 
     #[test]
     fn hides_when_the_call_ends_or_recording_starts() {
         let mut d = Debounce::default();
-        assert!(d.tick(0, false, &[ZOOM], &[]).flatten().is_some());
+        d.tick(0, false, &[ZOOM], &[]);
+        assert!(d.tick(3_000, false, &[ZOOM], &[]).flatten().is_some());
         assert_eq!(d.tick(70_000, false, &[], &[]), Some(None), "mic released past the grace period");
-        assert!(d.tick(73_000, false, &[ZOOM], &[]).flatten().is_some());
-        assert_eq!(d.tick(76_000, true, &[ZOOM], &[]), Some(None), "recording hides it");
-        assert_eq!(d.tick(79_000, false, &[ZOOM], &[]), None, "stopping a recording mid-call does not offer it again");
+        d.tick(73_000, false, &[ZOOM], &[]);
+        assert!(d.tick(76_000, false, &[ZOOM], &[]).flatten().is_some());
+        assert_eq!(d.tick(79_000, true, &[ZOOM], &[]), Some(None), "recording hides it");
+        assert_eq!(d.tick(82_000, false, &[ZOOM], &[]), None, "stopping a recording mid-call does not offer it again");
     }
 
     #[test]
@@ -314,8 +360,9 @@ mod tests {
         assert_eq!(d.tick(now + 63_000, false, &[ZOOM], &events), None, "neither the call nor the event is offered again");
         // A call during an event without a video link is still named after it.
         let mut d = Debounce::default();
-        let busy = vec![ev("1:1", now - 60_000, now + 60_000 * 30, "Room 2")];
+        let busy = vec![Event { attendees: true, ..ev("1:1", now - 60_000, now + 60_000 * 30, "Room 2") }];
         assert_eq!(d.tick(now, false, &[], &busy), None, "no video link: not offered on its own");
-        assert_eq!(d.tick(now + 3_000, false, &[ZOOM], &busy).flatten().unwrap().title, "Event 1:1");
+        assert_eq!(d.tick(now + 3_000, false, &[ZOOM], &busy), None);
+        assert_eq!(d.tick(now + 6_000, false, &[ZOOM], &busy).flatten().unwrap().title, "Event 1:1");
     }
 }

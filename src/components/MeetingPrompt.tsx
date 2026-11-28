@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { AudioLines, CalendarClock, X } from "lucide-react";
+import { CalendarClock, Video, X } from "lucide-react";
 import { api, on, type DetectedMeeting } from "../lib/api";
 import { IconButton, RecordButton } from "./ui";
 
@@ -17,7 +17,7 @@ export function MeetingPrompt({ overlay = false }: { overlay?: boolean }) {
     else delete document.documentElement.dataset.theme;
   }, [overlay, meeting?.theme]);
   if (!meeting) return null;
-  const Icon = meeting.app ? AudioLines : CalendarClock;
+  const Icon = meeting.app ? Video : CalendarClock;
   const card = (
     <div role="status" aria-live="polite" className="pointer-events-auto flex w-full animate-rise items-center gap-3 rounded-lg border border-line bg-paper-raised py-2.5 pr-2 pl-3.5 shadow-[var(--shadow-raised)]">
       <Icon className="size-4 shrink-0 text-ink-muted" strokeWidth={1.75} aria-hidden />

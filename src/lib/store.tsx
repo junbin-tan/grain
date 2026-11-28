@@ -194,6 +194,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
       on<any>("llm-status", (e) => {
         if (e.warning) toast(e.warning, "info");
       }),
+      // Notes Grain wrote on its own after a meeting: say so wherever the user is.
+      on<any>("enhance-status", (e) => {
+        if (!e.auto) return;
+        const open = () => navigate({ name: "meeting", id: e.meetingId, tab: "enhanced" });
+        if (e.stage === "done") { toast("Enhanced notes are ready", "success", { label: "View", run: open }); refreshMeetings(); }
+        if (e.stage === "error") toast(`Couldn't write enhanced notes: ${e.error}`, "error", { label: "Open", run: open });
+      }),
     ];
     return () => offs.forEach((f) => f());
   }, []);

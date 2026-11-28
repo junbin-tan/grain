@@ -43,7 +43,7 @@ To insert text, Grain uses this Mac's clipboard and sends ⌘V. It restores the 
 
 ## Meeting detection
 
-With "Offer to take notes in calls" on (the default), Grain checks every 3 seconds which apps are using the microphone, through CoreAudio. It reads only whether the default microphone is in use and the bundle ids of processes capturing audio (for example `us.zoom.xos`). It never listens to or records that audio, needs no permission, and stores nothing; the app name appears only in the offer.
+With "Offer to take notes in calls" on (the default), Grain checks every 3 seconds which apps are using the microphone, through CoreAudio. It reads only the bundle ids of processes capturing from a microphone (before macOS 14.2: whether the default microphone is in use, and the frontmost app) (for example `us.zoom.xos`). It never listens to or records that audio, needs no permission, and stores nothing; the app name appears only in the offer.
 
 "Use your calendar" is off until you turn it on in Settings › General, which asks macOS for calendar access. Grain then reads, about once a minute, the events on now or in the next 10 minutes from the calendars on this Mac (including Google, iCloud and Exchange accounts added in System Settings). It reads the title and times, and the URL, location and notes only to look for a video link. Nothing is stored or logged, except the title of a meeting you choose to start, which becomes its title. No calendar service is contacted by Grain.
 

@@ -93,7 +93,9 @@ fn core(dir: &Path, quiet: bool) -> Arc<Core> {
         }
         eprintln!("[event] {name} {}", v.to_string().chars().take(200).collect::<String>());
     });
-    Core::new(dir, emit, Arc::new(|_| {})).unwrap()
+    let c = Core::new(dir, emit, Arc::new(|_| {})).unwrap();
+    c.db.set_setting("autoEnhance", &json!(false)).unwrap(); // this harness enhances explicitly
+    c
 }
 
 async fn download(dir: &Path, ids: &[String]) {

@@ -407,13 +407,7 @@ async fn warm_models(core: St<'_>) -> Res<()> {
 
 #[tauri::command]
 async fn enhance_notes(core: St<'_>, id: String, template_id: Option<String>) -> Res<db::Note> {
-    let run = core.enhancing.begin(&id).map_err(e)?; // e.g. the automatic run after a meeting is still going
-    let r = notes::enhance(core.inner().clone(), &id, template_id.as_deref()).await;
-    drop(run);
-    if let Err(err) = &r {
-        (core.emit)("enhance-status", json!({"meetingId": id, "stage": "error", "error": err.to_string()}));
-    }
-    r.map_err(e)
+    notes::enhance(core.inner().clone(), &id, template_id.as_deref()).await.map_err(e)
 }
 
 /// The current "Start notes" offer from meeting detection, or null.
@@ -818,6 +812,9 @@ pub fn run() {
         })
         .on_window_event(|window, event| {
             if window.label() != "main" { return; }
+            if let tauri::WindowEvent::Focused(focused) = event {
+                detect::main_focused(&window.state::<Arc<Core>>(), window.app_handle(), *focused);
+            }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 let core = window.state::<Arc<Core>>();
                 // Dictation and meeting detection need Grain running in the menu bar.

@@ -315,7 +315,7 @@ func calendarEvents() -> [[String: Any]] {
         .filter { $0.status != .canceled && $0.attendees?.first(where: { $0.isCurrentUser })?.participantStatus != .declined }
         .map { e in
             let place = [e.url?.absoluteString, e.location, e.notes].compactMap { $0 }.joined(separator: "\n")
-            return ["id": e.calendarItemIdentifier, "title": e.title ?? "", "start": ms(e.startDate), "end": ms(e.endDate), "allDay": e.isAllDay, "where": String(place.prefix(4000))]
+            return ["id": e.calendarItemIdentifier, "title": e.title ?? "", "start": ms(e.startDate), "end": ms(e.endDate), "allDay": e.isAllDay, "attendees": !(e.attendees ?? []).isEmpty, "where": String(place.prefix(4000))]
         }
 }
 

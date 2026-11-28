@@ -23,8 +23,7 @@ export function useEnhance(meetingId: string, running: EnhanceStage | null | und
     if (e.meetingId !== meetingId) return;
     if (e.stage === "done" || e.stage === "error") {
       setStage(null);
-      if (!manual.current && e.stage === "done") done.current();
-      if (!manual.current && e.stage === "error") toast(e.error ?? "Enhanced notes failed", "error");
+      if (!manual.current && e.stage === "done") done.current(); // automatic run: its toasts come from the store
     } else setStage({ stage: e.stage, progress: e.progress ?? 0 });
   }), [meetingId]);
   const run = async (templateId?: string) => {
